@@ -25,6 +25,12 @@ shotlist:
   max_images: 130                 # new Midjourney images per video (the rest are cards and reused shots)
   max_motion: 20                  # Kling clips per video
 
+footage:
+  # Real video for "footage" scenes. vp footage downloads free stock clips; keys: vp setkey pexels <key>
+  providers: [pexels, pixabay]    # tried in this order; a site without a key is skipped
+  min_seconds: 6                  # prefer clips at least this long
+  max_slow: 1.5                   # a clip shorter than its scene plays up to this much slower, then holds
+
 midjourney:
   # added to the end of every image prompt so the whole channel looks like one film
   suffix: "cinematic film still, stylized digital painting, dark moody low-key lighting, deep blacks, warm gold highlights, muted teal shadows, high contrast, subtle film grain"

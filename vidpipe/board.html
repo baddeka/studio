@@ -25,7 +25,7 @@ h2{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold
 .scene.done{opacity:.72}
 .id{font-weight:800;font-size:17px}
 .type{display:inline-block;margin-top:6px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:4px;background:#26262b;color:var(--soft)}
-.type.motion{background:#3a2c10;color:var(--gold)}.type.card{background:#13251c;color:var(--green)}.type.reuse{background:#222;color:var(--muted)}
+.type.motion{background:#3a2c10;color:var(--gold)}.type.footage{background:#14233a;color:#8fb8ff}.type.card{background:#13251c;color:var(--green)}.type.reuse{background:#222;color:var(--muted)}
 .time{color:var(--muted);font-size:12px;margin-top:6px}
 .said{color:var(--soft);font-style:italic;margin:0 0 6px}
 .visual{color:var(--muted);font-size:13px;margin:0 0 8px}
@@ -50,13 +50,14 @@ h2{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold
 <body>
 <header>
   <h1>Scene board <span id="slug"></span></h1>
+  <div class="meter">Footage <div class="bar"><i id="bf"></i></div><b id="nf"></b></div>
   <div class="meter">Images <div class="bar"><i id="bi"></i></div><b id="ni"></b></div>
   <div class="meter">Kling clips <div class="bar"><i id="bc"></i></div><b id="nc"></b></div>
   <div id="filters"></div>
   <button id="next">Next missing (N)</button>
   <button id="sort">Sort inbox</button>
   <label class="meter"><input type="checkbox" id="auto" checked> after each upload, jump to the next missing scene</label>
-  <div class="tip">Click Copy, generate in Midjourney or Kling, then drop the file on the scene, or click the scene and press Ctrl+V to paste a copied image. C copies the active prompt, M the Kling prompt, N jumps to the next missing scene.</div>
+  <div class="tip">Click Copy, generate in Midjourney or Kling (or grab the footage), then drop the file on the scene, or click the scene and press Ctrl+V to paste a copied image. C copies the active prompt, M the Kling prompt, N jumps to the next missing scene.</div>
 </header>
 <main id="list"><div class="empty">Loading...</div></main>
 <div id="toast"></div>
@@ -66,7 +67,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const toast = (msg) => { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 1800); };
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const needs = (sc) => (['still', 'motion'].includes(sc.type) && !sc.image) || (sc.type === 'motion' && !sc.clip);
+const needs = (sc) => (['still', 'motion'].includes(sc.type) && !sc.image) || (sc.type === 'motion' && !sc.clip) || (sc.type === 'footage' && !sc.clip && !sc.image);
 
 async function load(keepScroll = true) {
   const y = window.scrollY;
@@ -80,9 +81,11 @@ function render() {
   const [hi, ni] = S.counts.images, [hc, nc] = S.counts.clips;
   $('#bi').style.width = (ni ? 100 * hi / ni : 100) + '%'; $('#ni').textContent = `${hi}/${ni}`;
   $('#bc').style.width = (nc ? 100 * hc / nc : 100) + '%'; $('#nc').textContent = `${hc}/${nc}`;
+  const [hf, nf] = S.counts.footage || [0, 0];
+  $('#bf').style.width = (nf ? 100 * hf / nf : 100) + '%'; $('#nf').textContent = `${hf}/${nf}`;
   $('#sort').textContent = `Sort inbox (${S.inbox})`;
   const f = $('#filters'); f.innerHTML = '';
-  for (const [k, label] of [['todo', 'Needs work'], ['all', 'All scenes'], ['motion', 'Kling'], ['card', 'Cards']]) {
+  for (const [k, label] of [['todo', 'Needs work'], ['all', 'All scenes'], ['footage', 'Footage'], ['motion', 'Kling'], ['card', 'Cards']]) {
     const b = el('button', 'chip' + (filter === k ? ' on' : ''), label);
     b.onclick = () => { filter = k; localStorage.setItem('vp-filter', k); render(); };
     f.appendChild(b);
@@ -94,6 +97,7 @@ function render() {
     if (filter === 'todo' && !needs(sc)) continue;
     if (filter === 'motion' && sc.type !== 'motion') continue;
     if (filter === 'card' && sc.type !== 'card') continue;
+    if (filter === 'footage' && sc.type !== 'footage') continue;
     if (sc.part !== part) { part = sc.part; list.appendChild(el('h2', '', `Part ${part}: ${titles[part] || ''}`)); }
     list.appendChild(sceneEl(sc)); shown++;
   }
@@ -123,11 +127,18 @@ function sceneEl(sc) {
     const c = sc.card;
     mid.appendChild(el('div', 'cardinfo', `Rendered automatically: ${c.kind} card. ${[c.text, c.sub, (c.items || []).join(' | ')].filter(Boolean).join('  /  ')}`));
   }
+  if (sc.type === 'footage') {
+    if (sc.source) mid.appendChild(el('div', 'cardinfo', 'Grab: ' + sc.source + (sc.source_at ? ' (from ' + sc.source_at + ')' : '')));
+    if (sc.source_url) { const a = el('a', 'visual', sc.source_url); a.href = sc.source_url; a.target = '_blank'; a.rel = 'noopener'; a.onclick = (e) => e.stopPropagation(); mid.appendChild(a); }
+    if (sc.search) mid.appendChild(promptRow('Stock search', sc.search, sc.id));
+    if (sc.credit) mid.appendChild(el('div', 'visual', 'Credit on screen: ' + sc.credit));
+  }
   if (sc.onscreen) mid.appendChild(el('div', 'visual', 'On screen: ' + sc.onscreen));
   box.appendChild(mid);
   const media = el('div', 'media');
   if (['still', 'motion'].includes(sc.type)) media.appendChild(dropEl(sc, 'image'));
   if (sc.type === 'motion') media.appendChild(dropEl(sc, 'clip'));
+  if (sc.type === 'footage') media.appendChild(dropEl(sc, sc.clip || !sc.image ? 'clip' : 'image', true));
   box.appendChild(media);
   return box;
 }
@@ -148,18 +159,19 @@ async function copy(text, id, btn) {
   setActive(id, false);
 }
 
-function dropEl(sc, kind) {
+function dropEl(sc, kind, any = false) {
   const url = sc[kind];
   const d = el('div', 'drop' + (url ? ' has' : ''));
   if (url) {
     if (kind === 'image') { const i = el('img'); i.src = url; d.appendChild(i); }
     else { const v = el('video'); v.src = url; v.muted = true; v.loop = true; v.playsInline = true; v.onmouseenter = () => v.play(); v.onmouseleave = () => v.pause(); d.appendChild(v); }
     const x = el('button', 'x', 'Replace');
-    x.onclick = (e) => { e.stopPropagation(); pick(sc.id, kind); };
+    x.onclick = (e) => { e.stopPropagation(); pick(sc.id, kind, any); };
     d.appendChild(x);
   } else {
-    d.textContent = kind === 'image' ? 'Drop the Midjourney image here, or click to choose, or Ctrl+V' : 'Drop the Kling clip here (mp4), or click to choose';
-    d.onclick = (e) => { e.stopPropagation(); setActive(sc.id, false); pick(sc.id, kind); };
+    d.textContent = any ? 'Drop the footage here: a video clip, a screen recording or a screenshot. Or click to choose, or Ctrl+V'
+      : kind === 'image' ? 'Drop the Midjourney image here, or click to choose, or Ctrl+V' : 'Drop the Kling clip here (mp4), or click to choose';
+    d.onclick = (e) => { e.stopPropagation(); setActive(sc.id, false); pick(sc.id, kind, any); };
   }
   d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
   d.ondragleave = () => d.classList.remove('over');
@@ -167,14 +179,14 @@ function dropEl(sc, kind) {
   return d;
 }
 
-function pick(id, kind) {
-  const inp = el('input'); inp.type = 'file'; inp.accept = kind === 'image' ? 'image/*' : 'video/*';
-  inp.onchange = () => inp.files[0] && upload(id, kind, inp.files[0]);
+function pick(id, kind, any = false) {
+  const inp = el('input'); inp.type = 'file'; inp.accept = any ? 'video/*,image/*' : kind === 'image' ? 'image/*' : 'video/*';
+  inp.onchange = () => inp.files[0] && upload(id, inp.files[0].type.startsWith('video') ? 'clip' : (any ? 'image' : kind), inp.files[0]);
   inp.click();
 }
 
 async function handleDrop(id, kind, dt) {
-  if (dt.files && dt.files.length) return upload(id, dt.files[0].type.startsWith('video') ? 'clip' : kind, dt.files[0]);
+  if (dt.files && dt.files.length) { const t = dt.files[0].type; return upload(id, t.startsWith('video') ? 'clip' : t.startsWith('image') ? 'image' : kind, dt.files[0]); }
   const url = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').split('\n')[0].trim();
   if (!/^https?:\/\//.test(url)) return toast('Nothing to upload in that drop');
   toast('Downloading ' + id + ' ...');
@@ -213,7 +225,7 @@ function nextMissing(after, copyPrompt) {
     if (needs(sc)) {
       setActive(sc.id, true);
       if (copyPrompt) {
-        const text = !sc.image ? sc.mj_full : sc.kling_prompt;
+        const text = sc.type === 'footage' ? (sc.search || sc.source || '') : (!sc.image ? sc.mj_full : sc.kling_prompt);
         if (text) navigator.clipboard.writeText(text).then(() => toast(`Next: ${sc.id} - prompt copied`)).catch(() => toast(`Next: ${sc.id}`));
       }
       return;

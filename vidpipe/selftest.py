@@ -50,7 +50,9 @@ PATTERN = {
     1: [("still", {"camera": "push_in"}), ("motion", {"camera": "push_in"}), ("card", CARDS["stat"])],
     2: [("still", {"camera": "pan_right", "onscreen": "Riverside Capital, New York"}), ("card", CARDS["quote"]),
         ("card", CARDS["document"])],
-    3: [("still", {"camera": "pull_out"}), ("card", CARDS["question"]), ("reuse", {"camera": "pan_left"})],
+    3: [("footage", {"camera": "pull_out", "search": "empty office at night", "credit": "Video: Test Archive",
+                     "start": 1.0}),
+        ("card", CARDS["question"]), ("reuse", {"camera": "pan_left"})],
 }
 LEFT_OUT = "S2-01"  # no image for this scene in the draft, to test the placeholder
 
@@ -263,6 +265,8 @@ def make_inputs(video):
                 item["mj_prompt"] = "a dark empty office at night, a single desk lamp"
             if kind == "motion":
                 item["kling_prompt"] = "slow push in, dust drifting in the lamp light"
+            if kind == "footage":
+                item.update({k: extra[k] for k in ("search", "credit", "start") if k in extra})
             if kind == "card":
                 item["card"] = dict(extra)
             if kind == "reuse":
@@ -293,6 +297,12 @@ def make_inputs(video):
     for scene in scenes:
         if scene["type"] == "motion":
             fake_clip(images / f"{scene['id']}.png", video.assets("clips") / f"{scene['id']}.mp4")
+        if scene["type"] == "footage":
+            # stands in for a downloaded stock clip; the image is only the clip's source and is removed
+            still = images / f"_{scene['id']}_src.png"
+            fake_image(scene, still, 7)
+            fake_clip(still, video.assets("clips") / f"{scene['id']}.mp4", seconds=8)
+            still.unlink()
     # Two mood folders: part 1 is tense, part 2 on is calm, so the bed has to crossfade between them.
     fake_music(video.dir / "music" / "tense" / "selftest_low.wav", shift=0.75)
     fake_music(video.dir / "music" / "calm" / "selftest_pad.wav")
@@ -394,6 +404,10 @@ class _Stop(Exception):
     pass
 
 
+def pkg_md_text(video):
+    return video.package_md.read_text(encoding="utf-8") if video.package_md.exists() else ""
+
+
 def selftest(keep=False, workers=None):
     from .content import adopt_handmade, script_hash
     from .cut import build_cut
@@ -453,7 +467,11 @@ def selftest(keep=False, workers=None):
             r.check("music: mood sections", [m["mood"] for m in music] == ["tense", "calm"]
                     and all(m.get("songs") for m in music) and abs(music[-1]["end"] - timing["duration"]) < 0.05,
                     ", ".join(f"{m['mood']} {m['start']:.0f}-{m['end']:.0f} s" for m in music))
-            r.check("rough cut: every scene has its picture", "Missing images" not in report, "edit/report.md")
+            r.check("rough cut: every scene has its picture", "Missing images" not in report
+                    and "Missing footage" not in report, "edit/report.md")
+            footage_seg = [p for p in (video.edit("segments")).glob("S3-01_*.mp4")]
+            r.check("footage scene: plays its clip with the credit", bool(footage_seg) and "clip" in report
+                    and "Video: Test Archive" in pkg_md_text(video), "S3-01")
             pkg_md = video.package_md.read_text(encoding="utf-8") if video.package_md.exists() else ""
             r.check("05_package.md: chapters in the description", "0:00 " in pkg_md, video.package_md.name)
 

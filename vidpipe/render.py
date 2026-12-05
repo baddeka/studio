@@ -12,7 +12,7 @@ from PIL import Image
 from .config import ROOT, cfg, ffmpeg_bin
 from .util import run, say, sha, write_text
 
-RENDER_VERSION = 5
+RENDER_VERSION = 6
 MOVES = {
     "push_in": ((1.0, 0.5, 0.5), (1.12, 0.5, 0.46)),
     "pull_out": ((1.12, 0.5, 0.46), (1.0, 0.5, 0.5)),
@@ -102,8 +102,10 @@ def render_segment(job):
         base = "setsar=1"
     elif kind == "clip":
         clip_dur = job["clip_dur"] or dur
-        speed = min(1.35, max(1.0, dur / clip_dur)) if clip_dur < dur else 1.0
+        speed = min(job.get("max_slow", 1.35), max(1.0, dur / clip_dur)) if clip_dur < dur else 1.0
         pad = max(0.0, dur - clip_dur * speed) + 0.1
+        if job.get("start"):
+            cmd += ["-ss", f"{job['start']:.3f}"]
         cmd += ["-i", job["src"]]
         base = (f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,"
                 f"setpts={speed:.4f}*PTS,fps={fps},tpad=stop_mode=clone:stop_duration={pad:.3f}")

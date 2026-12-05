@@ -2,7 +2,7 @@ import shutil
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .cards import chapter_overlay, lower_third, placeholder
+from .cards import chapter_overlay, credit_overlay, lower_third, placeholder
 from .config import cfg
 from .content import render_package_md
 from .music import build_bed, describe
@@ -53,10 +53,23 @@ def scene_plan(video, tscenes, fps, w, h, draft=False, vertical=False):
             job.update(preset="ultrafast", crf=26, grain=False)
         note = ""
         a = assets.get(sc["id"].upper(), {})
+        src_scene = sc
         if sc["type"] == "reuse" and sc.get("reuse_of"):
             a = assets.get(sc["reuse_of"].upper(), {})
+            src_scene = by_id.get(sc["reuse_of"], sc)
         if sc["type"] == "card":
             job.update(kind="card", card=sc["card"])
+        elif src_scene["type"] == "footage" and a.get("clip"):
+            clip_dur = probe_duration(a["clip"])
+            start = float(src_scene.get("start") or 0)
+            if sc is not src_scene:
+                # a reused clip starts later, so the same shot does not play twice
+                start = min(start + max(2.0, clip_dur / 2), max(0.0, clip_dur - 2.0))
+            start = min(start, max(0.0, clip_dur - 1.0))
+            job.update(kind="clip", src=str(a["clip"]), clip_dur=max(0.1, clip_dur - start), start=start,
+                       max_slow=float(cfg().get("footage", {}).get("max_slow", 1.5)), vignette=True)
+            if job["clip_dur"] * job["max_slow"] < st["frames"] / fps:
+                note = "footage shorter than the scene; last frame is held"
         elif sc["type"] == "motion" and a.get("clip"):
             job.update(kind="clip", src=str(a["clip"]), clip_dur=probe_duration(a["clip"]), vignette=True)
             if job["clip_dur"] * 1.35 < st["frames"] / fps:
@@ -66,11 +79,18 @@ def scene_plan(video, tscenes, fps, w, h, draft=False, vertical=False):
             if sc["type"] == "motion":
                 note = "no Kling clip yet; using the still image"
         else:
-            ph = ov_dir / f"ph_{sc['id']}_{w}x{h}_{sha(sc.get('visual'), sc.get('mj_prompt'), n=6)}.png"
+            need = "footage" if src_scene["type"] == "footage" else "image"
+            ph = ov_dir / f"ph_{sc['id']}_{w}x{h}_{sha(sc.get('visual'), sc.get('mj_prompt'), sc.get('search'), sc.get('source'), need, n=6)}.png"
             if not ph.exists():
-                placeholder(dict(sc, _need="image"), w, h).save(ph)
+                placeholder(dict(src_scene, id=sc["id"], _need=need), w, h).save(ph)
             job.update(kind="image", src=str(ph))
-            note = "missing image"
+            note = "missing footage" if need == "footage" else "missing image"
+        credit = src_scene.get("credit") if src_scene["type"] == "footage" else ""
+        if credit and vertical:
+            ov = ov_dir / f"cr_{sha(credit, w, h, n=10)}.png"
+            if not ov.exists():
+                credit_overlay(credit, w, h).save(ov)
+            job.update(overlay=str(ov), ov_in=0.2, ov_out=st["frames"] / fps - 0.2)
         if not vertical:
             first = sc["part"] != prev_part and prev_part is not None
             job["fade_in"] = first
@@ -80,12 +100,15 @@ def scene_plan(video, tscenes, fps, w, h, draft=False, vertical=False):
                 layers.append(("chapter", sc["part"], titles.get(sc["part"], "")))
             if sc.get("onscreen"):
                 layers.append(("lower", sc["onscreen"]))
+            if credit:
+                layers.append(("credit", credit))
             if layers:
                 ov = ov_dir / f"ov_{sha(layers, w, h, n=10)}.png"
                 if not ov.exists():
                     img = None
                     for layer in layers:
                         part_img = (chapter_overlay(layer[1], layer[2], w, h) if layer[0] == "chapter"
+                                    else credit_overlay(layer[1], w, h) if layer[0] == "credit"
                                     else lower_third(layer[1], w, h))
                         img = part_img if img is None else _over(img, part_img)
                     img.save(ov)
@@ -157,7 +180,8 @@ def build_cut(video, draft=False, workers=None, music=True):
 
 def write_report(video, plan, timing, rendered, out, sections, n_caps):
     missing = [p for p in plan if p["note"] == "missing image"]
-    notes = [p for p in plan if p["note"] and p["note"] != "missing image"]
+    no_footage = [p for p in plan if p["note"] == "missing footage"]
+    notes = [p for p in plan if p["note"] and p["note"] not in ("missing image", "missing footage")]
     kinds = {}
     for p in plan:
         kinds[p["job"]["kind"]] = kinds.get(p["job"]["kind"], 0) + 1
@@ -176,11 +200,19 @@ def write_report(video, plan, timing, rendered, out, sections, n_caps):
         lines += [f"## Missing images ({len(missing)})", "", "Open the scene board (vp board) to add them.", ""]
         lines += [f"- {p['scene']['id']} at {p['timing']['start']:.1f}s: {p['scene'].get('visual', '')}" for p in missing]
         lines.append("")
+    if no_footage:
+        lines += [f"## Missing footage ({len(no_footage)})", "",
+                  f"Run vp footage {video.slug} for the stock clips; footage_todo.md lists the ones to grab yourself.", ""]
+        lines += [f"- {p['scene']['id']} at {p['timing']['start']:.1f}s: {p['scene'].get('visual') or p['scene'].get('search') or p['scene'].get('source', '')}"
+                  for p in no_footage]
+        lines.append("")
     if notes:
         lines += ["## Notes", ""] + [f"- {p['scene']['id']}: {p['note']}" for p in notes] + [""]
     write_text(video.edit("report.md"), "\n".join(lines))
     if missing:
         warn(f"{len(missing)} scenes still need images (placeholders used) - see edit/report.md")
+    if no_footage:
+        warn(f"{len(no_footage)} scenes still need footage (placeholders used) - see edit/report.md")
 
 
 def _url(path):

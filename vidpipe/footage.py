@@ -1,0 +1,283 @@
+"""Real moving footage for footage scenes: free stock video from Pexels and Pixabay, direct downloads of
+public-domain clips, and a to-do list of the clips and screenshots you grab yourself."""
+import re
+import time
+from pathlib import Path
+
+import requests
+
+from .config import cfg, env
+from .util import read_json, say, warn, write_json, write_text
+
+PEXELS_URL = "https://api.pexels.com/v1/videos/search"
+PIXABAY_URL = "https://pixabay.com/api/videos/"
+DIRECT_EXT = (".mp4", ".mov", ".webm", ".m4v")
+KEYS = {"pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY"}
+
+
+def settings():
+    f = cfg().get("footage", {})
+    return {"providers": f.get("providers", ["pexels", "pixabay"]), "min_seconds": float(f.get("min_seconds", 6)),
+            "max_width": int(f.get("max_width", 2560)), "min_width": int(f.get("min_width", 1280)),
+            "per_query": int(f.get("per_query", 15))}
+
+
+def ledger_path(video):
+    return video.dir / "assets" / "footage.json"
+
+
+def load_ledger(video):
+    return read_json(ledger_path(video), {"scenes": {}})
+
+
+def _has_file(video, sid):
+    for folder, exts in ((video.assets("clips"), DIRECT_EXT + (".mkv",)),
+                         (video.assets("images"), (".png", ".jpg", ".jpeg", ".webp"))):
+        if any(f.suffix.lower() in exts for f in folder.glob(f"{sid}.*")):
+            return True
+    return False
+
+
+def pexels_candidates(query, key, s, session=requests):
+    r = session.get(PEXELS_URL, headers={"Authorization": key}, timeout=30,
+                    params={"query": query, "orientation": "landscape", "size": "medium", "per_page": s["per_query"]})
+    if r.status_code in (401, 403):
+        raise PermissionError("Pexels refused the key. Check PEXELS_API_KEY in .env (vp setkey pexels <key>).")
+    r.raise_for_status()
+    out = []
+    for v in r.json().get("videos", []):
+        files = [f for f in v.get("video_files", []) if f.get("file_type") == "video/mp4" and f.get("link")
+                 and (f.get("width") or 0) >= (f.get("height") or 1) and s["min_width"] <= (f.get("width") or 0) <= s["max_width"]]
+        if not files:
+            continue
+        best = min(files, key=lambda f: abs((f.get("width") or 0) - 1920))
+        user = v.get("user") or {}
+        out.append({"provider": "pexels", "id": str(v.get("id")), "duration": float(v.get("duration") or 0),
+                    "width": best.get("width"), "height": best.get("height"), "link": best["link"],
+                    "page": v.get("url", ""), "author": user.get("name", ""), "author_url": user.get("url", "")})
+    return out
+
+
+def pixabay_candidates(query, key, s, session=requests):
+    r = session.get(PIXABAY_URL, timeout=30, params={"key": key, "q": query[:100], "per_page": max(3, s["per_query"]),
+                                                     "video_type": "film", "safesearch": "true"})
+    if r.status_code in (400, 401, 403) and "key" in r.text.lower():
+        raise PermissionError("Pixabay refused the key. Check PIXABAY_API_KEY in .env (vp setkey pixabay <key>).")
+    r.raise_for_status()
+    out = []
+    for h in r.json().get("hits", []):
+        vids = h.get("videos") or {}
+        sizes = [vids.get(k) for k in ("medium", "large", "small") if vids.get(k) and vids[k].get("url")]
+        sizes = [x for x in sizes if s["min_width"] <= (x.get("width") or 0) <= s["max_width"]
+                 and (x.get("width") or 0) >= (x.get("height") or 1)]
+        if not sizes:
+            continue
+        best = min(sizes, key=lambda x: abs((x.get("width") or 0) - 1920))
+        out.append({"provider": "pixabay", "id": str(h.get("id")), "duration": float(h.get("duration") or 0),
+                    "width": best.get("width"), "height": best.get("height"), "link": best["url"],
+                    "page": h.get("pageURL", ""), "author": h.get("user", ""), "author_url": ""})
+    return out
+
+
+SEARCHERS = {"pexels": pexels_candidates, "pixabay": pixabay_candidates}
+
+
+def pick(cands, used, need):
+    """The first unused clip long enough for the scene; else the longest unused one."""
+    fresh = [c for c in cands if f"{c['provider']}:{c['id']}" not in used]
+    if not fresh:
+        return None
+    long_enough = [c for c in fresh if c["duration"] >= need]
+    return long_enough[0] if long_enough else max(fresh, key=lambda c: c["duration"])
+
+
+def download(url, dest, session=requests):
+    tmp = Path(dest).with_suffix(".part")
+    with session.get(url, stream=True, timeout=120, headers={"User-Agent": "vidpipe/1.0"}) as r:
+        r.raise_for_status()
+        with open(tmp, "wb") as fh:
+            for chunk in r.iter_content(1 << 20):
+                fh.write(chunk)
+    tmp.replace(dest)
+    return dest
+
+
+def scene_need(sc, timing):
+    t = timing.get(sc["id"])
+    return max(settings()["min_seconds"], (t["end"] - t["start"]) + 0.5) if t else settings()["min_seconds"]
+
+
+def fetch(video, only=None, force=False, session=requests, dry=False):
+    """Download stock clips for footage scenes that have a search and no file yet. Returns a summary dict."""
+    shot = read_json(video.shotlist)
+    if not shot:
+        raise SystemExit("No shot list yet.")
+    s = settings()
+    keys = {p: env(KEYS[p]) for p in s["providers"] if p in KEYS}
+    active = [p for p in s["providers"] if keys.get(p)]
+    timing = {x["id"]: x for x in read_json(video.timing, {}).get("scenes", [])}
+    ledger = load_ledger(video)
+    used = {f"{e['provider']}:{e['id']}" for e in ledger["scenes"].values() if e.get("provider") in SEARCHERS}
+    got, failed, skipped, direct = [], [], [], []
+    scenes = [sc for sc in shot["scenes"] if sc["type"] == "footage"]
+    if only:
+        want = {x.upper() for x in only}
+        scenes = [sc for sc in scenes if sc["id"].upper() in want]
+    for sc in scenes:
+        sid = sc["id"]
+        if _has_file(video, sid) and not force:
+            skipped.append(sid)
+            continue
+        url = sc.get("source_url", "")
+        if url and urlpath_ext(url) in DIRECT_EXT:
+            if dry:
+                direct.append(sid)
+                continue
+            try:
+                download(url, video.assets("clips") / f"{sid}{urlpath_ext(url)}", session)
+                ledger["scenes"][sid] = {"provider": "direct", "id": url, "page": url, "author": sc.get("credit", ""),
+                                         "query": "", "when": time.strftime("%Y-%m-%d")}
+                direct.append(sid)
+            except Exception as e:  # noqa: BLE001 - report and go on with the next scene
+                failed.append((sid, f"download failed: {e}"))
+            continue
+        query = (sc.get("search") or "").strip()
+        if not query:
+            continue
+        if not active:
+            failed.append((sid, "no stock key"))
+            continue
+        need = scene_need(sc, timing)
+        choice, err = None, ""
+        for prov in active:
+            for q in [query] + _fallbacks(query):
+                try:
+                    choice = pick(SEARCHERS[prov](q, keys[prov], s, session), used, need)
+                except PermissionError as e:
+                    err = str(e)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    err = f"{prov}: {e}"
+                    break
+                if choice:
+                    choice["query"] = q
+                    break
+            if choice:
+                break
+        if not choice:
+            failed.append((sid, err or f"nothing found for \"{query}\""))
+            continue
+        if dry:
+            got.append((sid, choice))
+            used.add(f"{choice['provider']}:{choice['id']}")
+            continue
+        dest = video.assets("clips") / f"{sid}.mp4"
+        if force:
+            for old in video.assets("clips").glob(f"{sid}.*"):
+                old.replace(video.assets("_old") / f"{old.stem}.{time.strftime('%Y%m%d-%H%M%S')}{old.suffix}")
+        try:
+            download(choice["link"], dest, session)
+        except Exception as e:  # noqa: BLE001
+            failed.append((sid, f"download failed: {e}"))
+            continue
+        used.add(f"{choice['provider']}:{choice['id']}")
+        ledger["scenes"][sid] = {k: choice[k] for k in ("provider", "id", "page", "author", "author_url", "duration", "query")}
+        ledger["scenes"][sid]["when"] = time.strftime("%Y-%m-%d")
+        got.append((sid, choice))
+    if not dry:
+        write_json(ledger_path(video), ledger)
+        write_todo(video)
+    return {"got": got, "failed": failed, "skipped": skipped, "direct": direct, "active": active}
+
+
+def urlpath_ext(url):
+    return Path(re.sub(r"[?#].*$", "", url)).suffix.lower()
+
+
+def _fallbacks(query):
+    """Shorter versions of a search that found nothing: drop words from the end, keep at least two."""
+    words = query.split()
+    return [" ".join(words[:n]) for n in range(len(words) - 1, 1, -1)][:2]
+
+
+def credits(video, used_ids=None):
+    """Description lines for the stock footage a video uses, grouped by site."""
+    ledger = load_ledger(video)
+    by = {}
+    for sid, e in sorted(ledger["scenes"].items()):
+        if used_ids is not None and sid.upper() not in used_ids:
+            continue
+        if e.get("provider") in ("pexels", "pixabay") and e.get("author"):
+            by.setdefault(e["provider"], [])
+            if e["author"] not in by[e["provider"]]:
+                by[e["provider"]].append(e["author"])
+    lines = []
+    if by.get("pexels"):
+        lines.append("Stock footage from Pexels by " + ", ".join(by["pexels"]))
+    if by.get("pixabay"):
+        lines.append("Stock footage from Pixabay by " + ", ".join(by["pixabay"]))
+    return lines
+
+
+def scene_credits(video):
+    """The on-screen credits of the footage scenes (for example "Video: U.S. Department of Justice"), once each."""
+    shot = read_json(video.shotlist, {})
+    out = []
+    for sc in shot.get("scenes", []):
+        c = (sc.get("credit") or "").strip() if sc.get("type") == "footage" else ""
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
+def write_todo(video):
+    """footage_todo.md: every footage scene that still needs a file, with what to grab and where."""
+    shot = read_json(video.shotlist)
+    timing = {x["id"]: x for x in read_json(video.timing, {}).get("scenes", [])}
+    beats = {b["id"]: b["text"] for b in shot["beats"]}
+    rows = []
+    for sc in shot["scenes"]:
+        if sc["type"] != "footage" or _has_file(video, sc["id"]):
+            continue
+        t = timing.get(sc["id"])
+        when = f" (at {t['start'] / 60:.0f}:{t['start'] % 60:04.1f})" if t else ""
+        rows.append(f"### {sc['id']}{when}")
+        rows.append(f"Narration: {' '.join(beats[b] for b in sc['beats'])}")
+        if sc.get("visual"):
+            rows.append(f"Show: {sc['visual']}")
+        if sc.get("source"):
+            rows.append(f"Grab: {sc['source']}" + (f", from {sc['source_at']}" if sc.get("source_at") else ""))
+        if sc.get("source_url"):
+            rows.append(f"Link: {sc['source_url']}")
+        if sc.get("search") and not sc.get("source"):
+            rows.append(f"Stock search: \"{sc['search']}\" (vp footage {video.slug} downloads it once a key is set)")
+        if sc.get("credit"):
+            rows.append(f"Credit shown on screen: {sc['credit']}")
+        rows.append("")
+    head = [f"# Footage to get: {video.slug}", ""]
+    if rows:
+        head += ["Drop each file on its scene in the scene board (vp board), or save it as the scene id in "
+                 "assets/clips (S3-07.mp4) or assets/images (S3-07.png). A screen recording or a screenshot both "
+                 "work. Windows: Win+Alt+R records the window you are in (Xbox Game Bar), Win+Shift+S takes a "
+                 "screenshot.", ""]
+    else:
+        head += ["Nothing left: every footage scene has a file.", ""]
+    write_text(video.dir / "footage_todo.md", "\n".join(head + rows))
+    return len([r for r in rows if r.startswith("### ")])
+
+
+def report(video, res):
+    for sid, c in res["got"]:
+        say(f"  {sid}: {c['provider']} #{c['id']} {c['duration']:.0f}s by {c['author'] or 'unknown'} (\"{c['query']}\")")
+    for sid in res["direct"]:
+        say(f"  {sid}: downloaded from its source_url")
+    for sid, why in res["failed"]:
+        if why != "no stock key":
+            warn(f"  {sid}: {why}")
+    nokey = [sid for sid, why in res["failed"] if why == "no stock key"]
+    if nokey:
+        warn(f"{len(nokey)} scenes want stock video but no key is set. Get a free key at pexels.com/api and run: "
+             f"vp setkey pexels <key>")
+    left = write_todo(video)
+    say(f"footage: {len(res['got']) + len(res['direct'])} downloaded, {len(res['skipped'])} already had a file, "
+        f"{left} still to get -> footage_todo.md")

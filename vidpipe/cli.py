@@ -165,6 +165,48 @@ def missing_assets(video):
     return miss_img, miss_clip
 
 
+def missing_footage(video):
+    from .cut import find_assets
+    shot = read_json(video.shotlist, {})
+    assets = find_assets(video)
+    return [s["id"] for s in shot.get("scenes", []) if s["type"] == "footage" and not assets.get(s["id"].upper())]
+
+
+def cmd_footage(a):
+    from .footage import fetch, report
+    v = Video(a.slug)
+    only = [x.strip() for x in a.only.split(",")] if a.only else None
+    res = fetch(v, only=only, force=a.force)
+    report(v, res)
+
+
+def cmd_setkey(a):
+    """Add or replace one key in .env without touching the other lines."""
+    from .config import ROOT
+    names = {"pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY",
+             "anthropic": "ANTHROPIC_API_KEY"}
+    name = names.get(a.service.lower())
+    if not name:
+        raise SystemExit(f"service must be one of {', '.join(names)}")
+    key = a.key.strip().strip('"').strip("'")
+    if not key or any(c.isspace() for c in key):
+        raise SystemExit("That key looks wrong (empty or has spaces). Copy it again from the website.")
+    path = ROOT / ".env"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    out, done = [], False
+    for line in lines:
+        if line.split("=", 1)[0].strip() == name:
+            if not done:
+                out.append(f"{name}={key}")
+                done = True
+            continue
+        out.append(line)
+    if not done:
+        out.append(f"{name}={key}")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    say(f"saved {name} in .env ({key[:4]}...{key[-3:]})")
+
+
 def cmd_run(a):
     from .content import factcheck, package, research, script, script_hash, shotlist
     v = Video(a.slug)
@@ -200,12 +242,18 @@ def cmd_run(a):
             say(f"voice: already done ({words['engine']})")
     if last >= 6:
         from .cut import build_cut
+        if missing_footage(v):
+            from .footage import fetch, report
+            say("footage: downloading stock clips for the footage scenes")
+            report(v, fetch(v))
         miss_img, miss_clip = missing_assets(v)
-        if miss_img or miss_clip:
-            say(f"{len(miss_img)} images and {len(miss_clip)} Kling clips are still missing; making a quick draft cut "
-                "with placeholders so you can check the pacing.")
+        miss_foot = missing_footage(v)
+        if miss_img or miss_clip or miss_foot:
+            say(f"{len(miss_foot)} footage clips, {len(miss_img)} images and {len(miss_clip)} Kling clips are still "
+                "missing; making a quick draft cut with placeholders so you can check the pacing.")
             build_cut(v, draft=True)
-            say(f"Next: vp board {v.slug}  (add the images and clips), then run this again.")
+            say(f"Next: vp board {v.slug}  (add the missing files; footage_todo.md says what to grab), "
+                "then run this again.")
             return
         build_cut(v)
         from .shorts import build_shorts
@@ -266,7 +314,10 @@ def cmd_status(a):
         mi, mc = missing_assets(v)
         n_img = sum(1 for s in shot["scenes"] if s["type"] in ("still", "motion"))
         n_clip = sum(1 for s in shot["scenes"] if s["type"] == "motion")
-        row("assets", not mi and not mc, f"images {n_img - len(mi)}/{n_img}, clips {n_clip - len(mc)}/{n_clip}")
+        mf = missing_footage(v)
+        n_foot = sum(1 for s in shot["scenes"] if s["type"] == "footage")
+        row("assets", not mi and not mc and not mf, f"footage {n_foot - len(mf)}/{n_foot}, "
+            f"images {n_img - len(mi)}/{n_img}, clips {n_clip - len(mc)}/{n_clip}")
     rc = v.dir / "edit" / "roughcut.mp4"
     row("cut", rc.exists(), "edit/roughcut.mp4" if rc.exists() else ("draft only" if (v.dir / "edit" / "draft.mp4").exists() else ""))
     shorts = sorted((v.dir / "edit" / "shorts").glob("short_*.mp4")) if (v.dir / "edit" / "shorts").exists() else []
@@ -312,6 +363,8 @@ def cmd_doctor(a):
     say(f"  Claude: engine {cfg()['llm']['engine']} -> {pick_engine()}, model {cfg()['llm']['model']}, "
         f"API key {'set' if env('ANTHROPIC_API_KEY') else 'not set'}, CLI {find_cli() or 'not found'}")
     say(f"  ElevenLabs key: {'set' if env('ELEVENLABS_API_KEY') else 'not set (free Windows voice will be used)'}")
+    say(f"  stock video keys: Pexels {'set' if env('PEXELS_API_KEY') else 'not set'}, "
+        f"Pixabay {'set' if env('PIXABAY_API_KEY') else 'not set'} (vp setkey pexels <key>)")
     from .music import folder_status
     say("  music: " + ", ".join(f"{name} {n}" for name, n in folder_status()))
     say("All tools found. Run 'vp selftest' to render a test video." if ok else "Some tools are missing; see above.")
@@ -368,6 +421,12 @@ def build_parser():
     sp = add("board", cmd_board, "open the scene board to add images and clips")
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--no-browser", action="store_true")
+    sp = add("footage", cmd_footage, "download free stock video (Pexels, Pixabay) for the footage scenes")
+    sp.add_argument("--only", help="comma-separated scene ids, e.g. S1-03,S2-07")
+    sp.add_argument("--force", action="store_true", help="replace clips that are already there")
+    sp = add("setkey", cmd_setkey, "save a key in .env: vp setkey pexels <key>", slug=False)
+    sp.add_argument("service", help="pexels, pixabay, elevenlabs or anthropic")
+    sp.add_argument("key")
     add("sort", cmd_sort, "move files from assets/inbox to their scenes").add_argument("--by-order", action="store_true")
     sp = add("cut", cmd_cut, "render the rough cut, captions and DaVinci timeline")
     sp.add_argument("--draft", action="store_true")

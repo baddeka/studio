@@ -43,6 +43,8 @@ Files written by hand, for example by Claude in the project chat, go in the same
 
 The board opens in the browser. For each scene: click Copy, paste into Midjourney, download the image you like and drop it on the scene, or copy the image in the browser and press Ctrl+V on the scene. Motion scenes also need a Kling clip: give Kling the same image and the Kling prompt, then drop the mp4. With the checkbox on, the board jumps to the next missing scene and copies its prompt for you.
 
+**Footage scenes** (real video) mostly fill themselves: `vp run` downloads a free stock clip for each one that has a stock search, once a free Pexels key is saved (`.\vp setkey pexels <key>`, see FOOTAGE.md). The rest are clips and screenshots you grab: they are listed in `footage_todo.md` and on the board under "Footage". Record a window with Win+Alt+R or take a screenshot with Win+Shift+S, then drop the file on its scene.
+
 If you prefer, save files with the scene id as the name (`S3-07.png`, `S3-07.mp4`) into `assets\inbox` and run `.\vp sort ftx`. Midjourney downloads keep the prompt in the file name, so most images are matched even without renaming.
 
 When the board says everything is filled:
@@ -83,7 +85,9 @@ File, Import, Timeline, then pick `edit\timeline.fcpxml`. Every scene is its own
 | `.\vp paras <slug>` | the narration paragraphs, numbered, with their moods and the credits a full voice-over needs (free) |
 | `.\vp sample <slug> [1 12 40] [--model a,b] [--voice id,id] [--mood tense,grave] [--text "..."]` | voice just those paragraphs (or one line) to judge a voice, model or mood for a few hundred credits; files go to `audio\samples` |
 | `.\vp credits` | ElevenLabs credits left this month |
-| `.\vp board <slug>` / `.\vp sort <slug>` | add images and clips |
+| `.\vp board <slug>` / `.\vp sort <slug>` | add images, clips and footage |
+| `.\vp footage <slug> [--only S3-07] [--force]` | download free stock video for the footage scenes; writes footage_todo.md (FOOTAGE.md) |
+| `.\vp setkey pexels <key>` | save a key in .env (pexels, pixabay, elevenlabs, anthropic) |
 | `.\vp cut <slug> [--draft]` | render the cut |
 | `.\vp shorts <slug> [--only 1,3]` / `.\vp thumb <slug>` | Shorts and thumbnails |
 | `.\vp status <slug>` | what is done, what is missing, what is out of date |

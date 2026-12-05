@@ -2,6 +2,18 @@
 
 The laptop build (see "Laptop build" below) was finished and tested in the cloud, then packaged with a one-command Windows setup. Start from this code; do not rewrite it.
 
+## Footage update (2026-12-05)
+
+The user disliked the AI-image "slideshow" look and wants real moving footage, the way Consumer Exposed builds its videos (other creators' clips with a credit, product photos, stock video). Added:
+
+- Scene type `footage` (FORMAT.md, FOOTAGE.md): `search` (stock words), `source` / `source_at` (what to grab by hand), `source_url` (direct video file), `credit` (top-right text and description line), `start`. The file can be a clip or a picture; a picture gets the camera move. `reuse` of a footage clip plays a later part of it.
+- `vidpipe/footage.py` and `vp footage <slug> [--only] [--force]`: Pexels (`/v1/videos/search`, landscape, the file closest to 1920 wide) then Pixabay; prefers clips at least as long as the scene; never the same clip twice in a video; shortens a search that finds nothing; ledger in `assets/footage.json`; writes `footage_todo.md`. `vp run` calls it before the cut. Keys: `vp setkey pexels|pixabay <key>` (edits only that line of .env).
+- Cut: footage clips play from `start`, slowed up to `footage.max_slow` (1.5) then held; credit overlay (cards.credit_overlay) in the long video and in Shorts; placeholders say FOOTAGE NEEDED; report lists missing footage; description gets a Footage section (stock authors and scene credits).
+- Board: Footage meter and filter, source and search shown, one drop zone that takes a clip or a picture.
+- Tests: tests/test_footage.py (fake Pexels/Pixabay); `vp selftest` now has a footage scene with a credit (35 checks). Render cache version 6, so every segment renders once again.
+- Not tested: the real Pexels and Pixabay APIs (both blocked from the cloud and from the device shell); the request format follows their docs, read 2026-12-05.
+- The automatic shot list step (Claude) still plans Midjourney scenes; hand-made shot lists use footage.
+
 ## Install
 
 Double-click `setup.cmd` (INSTALL.md). It makes `.venv`, installs `requirements.txt`, checks or downloads ffmpeg and the fonts, creates `.env`, then runs `vp doctor`, the unit tests and `vp selftest`.

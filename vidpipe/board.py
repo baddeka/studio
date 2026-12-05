@@ -26,11 +26,11 @@ def state(video):
     beats = {b["id"]: b["text"] for b in shot["beats"]}
     assets = find_assets(video)
     scenes = []
-    need_img = have_img = need_clip = have_clip = 0
+    need_img = have_img = need_clip = have_clip = need_foot = have_foot = 0
     for sc in shot["scenes"]:
         a = assets.get(sc["id"].upper(), {})
         item = {k: sc.get(k) for k in ("id", "part", "type", "visual", "camera", "onscreen", "mj_full", "kling_prompt",
-                                       "reuse_of", "card")}
+                                       "reuse_of", "card", "search", "source", "source_url", "source_at", "credit")}
         item["said"] = " ".join(beats[b] for b in sc["beats"])
         t = times.get(sc["id"])
         item["time"] = [t["start"], t["end"]] if t else None
@@ -42,6 +42,9 @@ def state(video):
         if sc["type"] == "motion":
             need_clip += 1
             have_clip += bool(a.get("clip"))
+        if sc["type"] == "footage":
+            need_foot += 1
+            have_foot += bool(a.get("clip") or a.get("image"))
         scenes.append(item)
     inbox = video.assets("inbox")
     from .config import cfg
@@ -50,7 +53,7 @@ def state(video):
         "kling_negative": cfg()["kling"]["negative"],
         "parts": shot["parts"],
         "scenes": scenes,
-        "counts": {"images": [have_img, need_img], "clips": [have_clip, need_clip]},
+        "counts": {"images": [have_img, need_img], "clips": [have_clip, need_clip], "footage": [have_foot, need_foot]},
         "inbox": len([f for f in inbox.iterdir() if f.is_file()]),
     }
 

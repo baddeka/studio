@@ -39,6 +39,14 @@ DEFAULTS = {
         "elevenlabs_per_1000_chars": 0.08,
     },
     "script": {"words": 3500, "wpm": 150},
+    "footage": {
+        "providers": ["pexels", "pixabay"],
+        "min_seconds": 6,
+        "min_width": 1280,
+        "max_width": 2560,
+        "per_query": 15,
+        "max_slow": 1.5,
+    },
     "shotlist": {
         "beat_min_words": 6,
         "beat_max_words": 16,
