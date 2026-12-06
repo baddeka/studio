@@ -76,7 +76,8 @@ class FakeStock:
             base = abs(hash(params["query"])) % 10000
             vids = []
             for k in range(3):
-                vids.append({"id": base * 10 + k, "duration": 4 + 4 * k, "url": f"https://www.pexels.com/video/{base}{k}/",
+                slug = params["query"].replace(" ", "-")
+                vids.append({"id": base * 10 + k, "duration": 4 + 4 * k, "url": f"https://www.pexels.com/video/{slug}-{base}{k}/",
                              "user": {"name": f"Shooter {k}", "url": "https://www.pexels.com/@s"},
                              "video_files": [
                                  {"file_type": "video/mp4", "width": 640, "height": 360, "link": "https://cdn/sd.mp4"},
@@ -85,7 +86,11 @@ class FakeStock:
                                  {"file_type": "video/mp4", "width": 3840, "height": 2160, "link": "https://cdn/4k.mp4"}]})
             return Resp({"videos": vids})
         if url == footage.PIXABAY_URL:
-            return Resp({"hits": [{"id": 77, "duration": 12, "pageURL": "https://pixabay.com/videos/id-77/", "user": "pixuser",
+            return Resp({"hits": [{"id": 76, "duration": 30, "pageURL": "https://pixabay.com/videos/id-76/", "user": "birder",
+                                   "tags": "eagle, bird, raptor",
+                                   "videos": {"medium": {"url": "https://cdn.pixabay/76.mp4", "width": 1920, "height": 1080}}},
+                                  {"id": 77, "duration": 12, "pageURL": "https://pixabay.com/videos/id-77/", "user": "pixuser",
+                                   "tags": params["q"].replace(" ", ", "),
                                    "videos": {"medium": {"url": "https://cdn.pixabay/77.mp4", "width": 1920, "height": 1080},
                                               "large": {"url": "", "width": 0, "height": 0}}}]})
         return Resp(body=self.clip)
@@ -188,6 +193,14 @@ class FootageTests(unittest.TestCase):
         self.assertEqual(footage.credits(self.v), ["Stock footage from Pexels by Shooter 1",
                                                    "Stock footage from Pixabay by pixuser"])
         self.assertEqual(footage.scene_credits(self.v), ["Video: U.S. Department of Justice"])
+
+    def test_unrelated_clips_are_refused(self):
+        cands = [{"provider": "pixabay", "id": "1", "duration": 30, "words": "eagle, bird, raptor"},
+                 {"provider": "pixabay", "id": "2", "duration": 5, "words": "documents, signing, contract, pen"},
+                 {"provider": "pixabay", "id": "3", "duration": 20, "words": "goat, farm"}]
+        self.assertEqual(footage.pick(cands, set(), 6, "signing document pen close up")["id"], "2")
+        self.assertIsNone(footage.pick(cands[:1] + cands[2:], set(), 6, "signing document pen close up"))
+        self.assertEqual(footage.relevance("empty office at night", "kingfisher, bird, branch"), (0, 2))
 
     def test_same_stock_clip_is_not_used_twice(self):
         sc = self.scenes(**{"S2-01": {"search": "stock market trading screen"}})

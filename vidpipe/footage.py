@@ -19,7 +19,7 @@ def settings():
     f = cfg().get("footage", {})
     return {"providers": f.get("providers", ["pexels", "pixabay"]), "min_seconds": float(f.get("min_seconds", 6)),
             "max_width": int(f.get("max_width", 2560)), "min_width": int(f.get("min_width", 1280)),
-            "per_query": int(f.get("per_query", 15))}
+            "per_query": int(f.get("per_query", 40))}
 
 
 def ledger_path(video):
@@ -40,7 +40,7 @@ def _has_file(video, sid):
 
 def pexels_candidates(query, key, s, session=requests):
     r = session.get(PEXELS_URL, headers={"Authorization": key}, timeout=30,
-                    params={"query": query, "orientation": "landscape", "size": "medium", "per_page": s["per_query"]})
+                    params={"query": query, "orientation": "landscape", "size": "medium", "per_page": min(80, s["per_query"])})
     if r.status_code in (401, 403):
         raise PermissionError("Pexels refused the key. Check PEXELS_API_KEY in .env (vp setkey pexels <key>).")
     r.raise_for_status()
@@ -52,14 +52,16 @@ def pexels_candidates(query, key, s, session=requests):
             continue
         best = min(files, key=lambda f: abs((f.get("width") or 0) - 1920))
         user = v.get("user") or {}
+        slug = re.sub(r"https?://[^/]+/video/", "", v.get("url", "")).replace("-", " ")
         out.append({"provider": "pexels", "id": str(v.get("id")), "duration": float(v.get("duration") or 0),
                     "width": best.get("width"), "height": best.get("height"), "link": best["link"],
-                    "page": v.get("url", ""), "author": user.get("name", ""), "author_url": user.get("url", "")})
+                    "page": v.get("url", ""), "author": user.get("name", ""), "author_url": user.get("url", ""),
+                    "words": " ".join([slug] + [str(t) for t in v.get("tags") or []])})
     return out
 
 
 def pixabay_candidates(query, key, s, session=requests):
-    r = session.get(PIXABAY_URL, timeout=30, params={"key": key, "q": query[:100], "per_page": max(3, s["per_query"]),
+    r = session.get(PIXABAY_URL, timeout=30, params={"key": key, "q": query[:100], "per_page": max(3, min(200, s["per_query"])),
                                                      "video_type": "film", "safesearch": "true"})
     if r.status_code in (400, 401, 403) and "key" in r.text.lower():
         raise PermissionError("Pixabay refused the key. Check PIXABAY_API_KEY in .env (vp setkey pixabay <key>).")
@@ -75,16 +77,51 @@ def pixabay_candidates(query, key, s, session=requests):
         best = min(sizes, key=lambda x: abs((x.get("width") or 0) - 1920))
         out.append({"provider": "pixabay", "id": str(h.get("id")), "duration": float(h.get("duration") or 0),
                     "width": best.get("width"), "height": best.get("height"), "link": best["url"],
-                    "page": h.get("pageURL", ""), "author": h.get("user", ""), "author_url": ""})
+                    "page": h.get("pageURL", ""), "author": h.get("user", ""), "author_url": "",
+                    "words": str(h.get("tags") or "")})
     return out
 
 
 SEARCHERS = {"pexels": pexels_candidates, "pixabay": pixabay_candidates}
 
 
-def pick(cands, used, need):
-    """The first unused clip long enough for the scene; else the longest unused one."""
+# Words that say little about what is in the picture; a clip is not chosen because it matches only these.
+VAGUE = {"a", "an", "the", "of", "on", "in", "at", "and", "with", "to", "for", "close", "up", "closeup", "shot",
+         "view", "night", "dark", "day", "aerial", "slow", "motion", "background", "footage", "video", "modern",
+         "people", "man", "woman", "person", "screen", "red", "green", "white", "black", "blue", "fast", "big"}
+
+
+def _stem(w):
+    w = w.lower()
+    for end in ("ing", "ers", "es", "ed", "er", "s"):
+        if len(w) > len(end) + 3 and w.endswith(end):
+            return w[: -len(end)]
+    return w
+
+
+def relevance(query, words):
+    """How many of the query's telling words appear in a clip's tags (or Pexels page name)."""
+    have = {_stem(w) for w in re.findall(r"[a-z]+", (words or "").lower())}
+    want = [_stem(w) for w in re.findall(r"[a-z]+", query.lower()) if w not in VAGUE]
+    return sum(1 for w in want if w in have), len(want)
+
+
+def pick(cands, used, need, query=""):
+    """The unused clip whose tags match the search best (at least one telling word), long enough for the
+    scene if possible. None when nothing matches: a clip of an eagle is worse than a placeholder."""
     fresh = [c for c in cands if f"{c['provider']}:{c['id']}" not in used]
+    if query:
+        scored = []
+        for i, c in enumerate(fresh):
+            hit, n = relevance(query, c.get("words", ""))
+            if "words" not in c or n == 0:
+                hit = n = 1  # nothing to compare with: keep the site's own ranking
+            if hit >= max(1, (n + 1) // 2):
+                scored.append((hit, c["duration"] >= need, -i, c))
+        if not scored:
+            return None
+        scored.sort(key=lambda x: x[:3], reverse=True)
+        return scored[0][3]
     if not fresh:
         return None
     long_enough = [c for c in fresh if c["duration"] >= need]
@@ -152,7 +189,7 @@ def fetch(video, only=None, force=False, session=requests, dry=False):
         for prov in active:
             for q in [query] + _fallbacks(query):
                 try:
-                    choice = pick(SEARCHERS[prov](q, keys[prov], s, session), used, need)
+                    choice = pick(SEARCHERS[prov](q, keys[prov], s, session), used, need, q)
                 except PermissionError as e:
                     err = str(e)
                     break

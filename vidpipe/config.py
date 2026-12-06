@@ -44,7 +44,7 @@ DEFAULTS = {
         "min_seconds": 6,
         "min_width": 1280,
         "max_width": 2560,
-        "per_query": 15,
+        "per_query": 40,
         "max_slow": 1.5,
     },
     "shotlist": {
