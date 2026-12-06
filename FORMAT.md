@@ -79,14 +79,21 @@ A hand-written shot list:
 - Leave out `script_hash`. `vp run` (or `vp shotlist`) then checks the file against the script and takes it over. It never sends a hand-written file to Claude. If something is wrong, it stops and lists every problem: a beat in no scene or in two scenes, scenes out of order, a missing prompt, an unknown card kind. Nothing is changed until the file is fixed.
 - Scenes follow the script order. Together they cover every beat exactly once, and a scene's beats are all in one part.
 - `id`: per part, `S<part>-<number>` (`S3-07` is scene 7 of part 3). Image and clip files use the id as their name: `assets\images\S3-07.png`, `assets\clips\S3-07.mp4`. An id that is left out is numbered automatically.
-- `type`: `still` (Midjourney image plus an automatic camera move), `motion` (Midjourney image animated in Kling), `card` (drawn automatically), `reuse` (an earlier still or motion image with another camera move).
+- `type`: `footage` (real video: stock, a grabbed clip, a screen recording or a screenshot), `still` (Midjourney image plus an automatic camera move), `motion` (Midjourney image animated in Kling), `card` (drawn automatically), `reuse` (an earlier still, motion or footage scene shown again: an image gets another camera move, a clip plays from later on).
+- `footage` scenes (FOOTAGE.md explains the sources and the rules):
+  - `search`: 2-6 plain English words for a free stock clip, like `"bahamas aerial ocean"` or `"stock market crash red screen"`. `vp footage` (and `vp run`) download one from Pexels or Pixabay into `assets\clips\S3-07.mp4`. No real names: stock sites have generic scenes.
+  - `source`: what to grab by hand, written for a person, like `"Screenshot of CZ's tweet of Nov 6, 2022"` or `"John Ray testifying, Dec 13, 2022, from the committee's own YouTube channel (screen-record 6-8 seconds)"`. Listed in `footage_todo.md` and on the scene board. `source_at` says where in the video to start looking.
+  - `source_url`: a direct link to a video file (.mp4, .mov, .webm), downloaded automatically. Links to web pages are only shown to you.
+  - `credit`: small text shown in the top-right corner while the scene plays, like `"Video: U.S. Department of Justice"`. Also added to the description.
+  - `start`: seconds into the clip where the scene starts (default 0).
+  - A footage scene needs a `search`, a `source` or a `source_url`. Its file can be a video (`S3-07.mp4`) or a picture (`S3-07.png`); a picture gets the `camera` move.
 - `mj_prompt` (still and motion): 20-45 words on subject, setting, composition, light and mood. Leave out the style words and `--ar`, because the pipeline adds the channel style from `config.yaml`. To control the whole prompt yourself, give `mj_full` too.
 - `kling_prompt` (motion only): 8-25 words of slow, plausible camera movement and motion.
 - `camera` (still and reuse): `push_in`, `pull_out`, `pan_left`, `pan_right`, `pan_up`, `pan_down`, `static`. Vary it from scene to scene.
 - `card.kind`: `stat`, `quote`, `date`, `title`, `text`, `document`, `list`, `compare`. `card.tone`: `neutral`, `loss`, `gain`, `alert`. The rules for each kind are in `vidpipe\prompts\shotlist.md`. For example, `compare` needs exactly 2 items, each written as "Label: value".
 - `reuse_of`: the id of an earlier still or motion scene.
 - `visual` (one line for the editor) and `onscreen` (a lower-third, under 40 characters) are optional.
-- Midjourney prompts never contain real names, logos or readable text. Real people are stylized, faceless figures.
+- Midjourney prompts never contain real names, logos or readable text. Real people are stylized, faceless figures. Real people can appear in footage scenes, in public-domain video (US government hearings and press conferences) or briefly in clips you talk over.
 
 ## 05_package.json
 

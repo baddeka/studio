@@ -2,6 +2,18 @@
 
 The laptop build (see "Laptop build" below) was finished and tested in the cloud, then packaged with a one-command Windows setup. Start from this code; do not rewrite it.
 
+## Footage update (2026-12-05)
+
+The user disliked the AI-image "slideshow" look and wants real moving footage, the way Consumer Exposed builds its videos (other creators' clips with a credit, product photos, stock video). Added:
+
+- Scene type `footage` (FORMAT.md, FOOTAGE.md): `search` (stock words), `source` / `source_at` (what to grab by hand), `source_url` (direct video file), `credit` (top-right text and description line), `start`. The file can be a clip or a picture; a picture gets the camera move. `reuse` of a footage clip plays a later part of it.
+- `vidpipe/footage.py` and `vp footage <slug> [--only] [--force]`: Pexels (`/v1/videos/search`, landscape, the file closest to 1920 wide) then Pixabay; prefers clips at least as long as the scene; never the same clip twice in a video; shortens a search that finds nothing; ledger in `assets/footage.json`; writes `footage_todo.md`. `vp run` calls it before the cut. Keys: `vp setkey pexels|pixabay <key>` (edits only that line of .env).
+- Cut: footage clips play from `start`, slowed up to `footage.max_slow` (1.5) then held; credit overlay (cards.credit_overlay) in the long video and in Shorts; placeholders say FOOTAGE NEEDED; report lists missing footage; description gets a Footage section (stock authors and scene credits).
+- Board: Footage meter and filter, source and search shown, one drop zone that takes a clip or a picture.
+- Tests: tests/test_footage.py (fake Pexels/Pixabay); `vp selftest` now has a footage scene with a credit (35 checks). Render cache version 6, so every segment renders once again.
+- Not tested: the real Pexels and Pixabay APIs (both blocked from the cloud and from the device shell); the request format follows their docs, read 2026-12-05.
+- The automatic shot list step (Claude) still plans Midjourney scenes; hand-made shot lists use footage.
+
 ## Install
 
 Double-click `setup.cmd` (INSTALL.md). It makes `.venv`, installs `requirements.txt`, checks or downloads ffmpeg and the fonts, creates `.env`, then runs `vp doctor`, the unit tests and `vp selftest`.
@@ -55,3 +67,4 @@ Double-click `setup.cmd` (INSTALL.md). It makes `.venv`, installs `requirements.
 - ffmpeg was never run on the laptop: the agent's safety check refused to run the downloaded binary. ffmpeg 9.1 essentials (gyan.dev build, zip sha256 `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`) is in `tools\ffmpeg\bin`; `setup.cmd` runs it when you start it yourself.
 - Code lives in `C:\Users\mi\Desktop\automatization of videos`. winget there is v1.2 and crashes on `source update`; setup only uses it when no Python is found.
 - 8 GB RAM, i5-8250U, MX150 2 GB: keep render workers at 3 or less; DaVinci Resolve will be slow.
+- Music by mood (2026-11-24, MUSIC.md, vidpipe/music.py): song folders library/music/<mood> (calm, rise, tense, heavy, reflective), mood per part or from a scene id in video.yaml `music:`, else a scene's `"music"` in the shot list, else the part's voice moods via `music.from_voice`. Empty moods borrow (`music.fallback`), then loose songs; loose-only = one bed as before. Each section is a chain of its folder's songs (3 s internal crossfades, songs rotate so a mood's next section starts on its next song), placed with 4 s equal-power crossfades and mixed with amix; songs are levelled to -16 LUFS first (cached in library/music/_levels.json). The bed is cached by a signature in edit/music_bed.json, which also records the sections and songs; Shorts slice the same bed. `vp get-music` downloads 15 Scott Buckley CC BY 4.0 songs (links checked 2026-11-24; his Smart Content ID claims only videos without a credit), and their credits go into the description automatically (CREDITS.txt for other songs). Self-test now renders a two-mood bed (34 checks).
