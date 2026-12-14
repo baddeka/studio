@@ -546,6 +546,17 @@ def prompts_sheet(data):
         if sc.get("kling_prompt"):
             lines += ["Kling (image to video, use the image above):", "```", sc["kling_prompt"], "```",
                       f"Kling negative prompt: {cfg()['kling']['negative']}"]
+        if sc["type"] == "footage":
+            if sc.get("source"):
+                lines.append(f"Footage to grab: {sc['source']}" + (f" (from {sc['source_at']})" if sc.get("source_at") else ""))
+            if sc.get("source_url"):
+                lines.append(f"Link: {sc['source_url']}")
+            if sc.get("search"):
+                lines.append(f"Stock video search: \"{sc['search']}\" (vp footage downloads it)")
+            if sc.get("credit"):
+                lines.append(f"On-screen credit: {sc['credit']}")
+            if sc.get("mj_full"):
+                lines.append("If no footage is found, this Midjourney image is used instead.")
         if sc["type"] == "reuse":
             lines.append(f"Reuses the image of {sc['reuse_of']} ({sc['camera']}).")
         if sc["type"] == "card":
@@ -630,7 +641,12 @@ def render_package_md(video):
         return
     timing = read_json(video.timing)
     sources = read_json(video.sources, [])
-    description, more = describe(data, timing, sources)
+    from .music import credits
+    songs = credits((read_json(video.edit("music_bed.json"), {}) or {}).get("sections")) \
+        if video.edit("music_bed.flac").exists() else []
+    from .footage import credits as footage_credits, scene_credits
+    footage = footage_credits(video) + scene_credits(video)
+    description, more = describe(data, timing, sources, songs, footage)
     comment, lost = pinned_comment(data, more)
     if lost:
         warn(f"{lost} sources fit in neither the description nor the pinned comment")
@@ -668,7 +684,7 @@ def full_description(data, timing, sources):
     return describe(data, timing, sources)[0]
 
 
-def describe(data, timing, sources):
+def describe(data, timing, sources, songs=None, footage=None):
     """The YouTube description, and the source lines that did not fit in it (they go in the pinned comment)."""
     parts = [data["description"].strip()]
     if timing and timing.get("chapters"):
@@ -678,7 +694,12 @@ def describe(data, timing, sources):
         parts.append("\n".join(ch))
     else:
         parts.append("Chapters: filled in after the voice-over is made (run vp cut).")
-    disclaimer = ("This video is for education and entertainment, not financial or legal advice. "
+    if songs:
+        parts.append("\n".join(["Music"] + list(songs)))
+    if footage:
+        parts.append("\n".join(["Footage"] + list(footage)))
+    disclaimer = (str(data.get("disclaimer") or "").strip() or str(cfg().get("channel", {}).get("disclaimer") or "").strip()
+                  or "This video is for education and entertainment, not financial or legal advice. "
                   "People who have not been convicted are presumed innocent; allegations are described as such.")
     tags = " ".join(h if h.startswith("#") else f"#{h}" for h in data.get("hashtags", []))
     tail = [disclaimer, tags]
@@ -714,7 +735,7 @@ def pinned_comment(data, more):
 # with a list of what to fix, so a hand-made file is never silently thrown away and paid for again.
 
 TONES = ["neutral", "loss", "gain", "alert"]
-SCENE_TYPES = ["still", "motion", "card", "reuse"]
+SCENE_TYPES = ["still", "motion", "card", "reuse", "footage"]
 BEATS_HELP = ("The beat numbers come from: vp beats {slug} --json  "
               "(or, without the pipeline installed: python -m vidpipe.beats 02_script.md --json)")
 
@@ -795,6 +816,11 @@ def adopt_shotlist(video, data):
         if len(given) != len(beats):
             _stop(video.shotlist.name, [f"it has {len(given)} beats, but {video.script.name} splits into {len(beats)}"],
                   hint)
+    from .listfmt import check_script, is_list
+    if is_list(video):
+        bad = check_script(s.parts)
+        if bad:
+            _stop(video.script.name, bad, "Fix the headings (## Intro: ..., ## Item 1: ..., ## Outro: ...) and run this again.")
     raw = data.get("scenes")
     if not isinstance(raw, list) or not raw:
         _stop(video.shotlist.name, ["it has no scenes"], hint)
@@ -834,11 +860,16 @@ def adopt_shotlist(video, data):
             continue
         cam = str(sc.get("camera") or "").strip().lower()
         if cam not in CAMERAS:
-            if cam and t in ("still", "reuse"):
+            if cam and t in ("still", "reuse", "footage"):
                 notes.append(f"{sid}: unknown camera \"{cam}\", used {CAMERAS[len(scenes) % 4]}")
-            cam = CAMERAS[len(scenes) % 4] if t in ("still", "reuse") else "push_in"
+            cam = CAMERAS[len(scenes) % 4] if t in ("still", "reuse", "footage") else "push_in"
         item = {"id": sid, "part": part, "beats": bl, "type": t, "visual": str(sc.get("visual") or "").strip(),
                 "camera": cam, "onscreen": str(sc.get("onscreen") or "").strip()}
+        pop = " ".join(str(sc.get("pop") or "").split())
+        if pop:
+            if len(pop) > 24:
+                notes.append(f"{sid}: pop text \"{pop}\" is long; 1-3 short words read best")
+            item["pop"] = pop
         if t in ("still", "motion"):
             core = str(sc.get("mj_prompt") or "").strip().rstrip(".")
             full = str(sc.get("mj_full") or "").strip()
@@ -850,6 +881,30 @@ def adopt_shotlist(video, data):
             item["kling_prompt"] = str(sc.get("kling_prompt") or "").strip()
             if not item["kling_prompt"]:
                 problems.append(f"{sid}: a motion scene needs a kling_prompt")
+        if t == "footage":
+            for k in ("search", "source", "source_url", "source_at", "credit", "commons"):
+                val = str(sc.get(k) or "").strip()
+                if val:
+                    item[k] = val
+            if not any(item.get(k) for k in ("search", "source", "source_url", "commons")):
+                problems.append(f"{sid}: a footage scene needs a search (stock video words), a source (what to grab), "
+                                "a source_url or a commons file name")
+            if item.get("commons") and not item["commons"].lower().startswith("file:"):
+                item["commons"] = "File:" + item["commons"]
+            if item.get("source_url") and not re.match(r"https?://", item["source_url"]):
+                problems.append(f"{sid}: source_url must start with http:// or https://")
+            try:
+                start = float(sc.get("start") or 0)
+            except (TypeError, ValueError):
+                start = -1
+            if start < 0:
+                problems.append(f"{sid}: start must be a number of seconds into the clip")
+            elif start:
+                item["start"] = start
+            core = str(sc.get("mj_prompt") or "").strip().rstrip(".")
+            if core:
+                item["mj_prompt"] = core
+                item["mj_full"] = str(sc.get("mj_full") or "").strip() or mj_full(core)
         if t == "card":
             c = sc["card"] if isinstance(sc.get("card"), dict) else {
                 "kind": sc.get("card_kind"), "text": sc.get("card_text"), "sub": sc.get("card_sub"),
@@ -870,8 +925,8 @@ def adopt_shotlist(video, data):
         if t == "reuse":
             ref = _scene_ref(sc.get("reuse_of"), part)
             src = next((x for x in scenes if x["id"] == ref), None)
-            if not src or src["type"] not in ("still", "motion"):
-                problems.append(f"{sid}: reuse_of must be the id of an earlier still or motion scene")
+            if not src or src["type"] not in ("still", "motion", "footage"):
+                problems.append(f"{sid}: reuse_of must be the id of an earlier still, motion or footage scene")
             item["reuse_of"] = ref
         scenes.append(item)
     want = [b["id"] for b in beats]
@@ -909,8 +964,9 @@ def adopt_shotlist(video, data):
     for n in notes:
         warn(n)
     counts = {t: sum(1 for x in scenes if x["type"] == t) for t in SCENE_TYPES}
-    say(f"shotlist: took the hand-made shot list: {len(scenes)} scenes for {len(beats)} beats - {counts['still']} stills, "
-        f"{counts['motion']} motion, {counts['card']} cards, {counts['reuse']} reused -> {video.prompts_md.name}")
+    say(f"shotlist: took the hand-made shot list: {len(scenes)} scenes for {len(beats)} beats - {counts['footage']} footage, "
+        f"{counts['still']} stills, {counts['motion']} motion, {counts['card']} cards, {counts['reuse']} reused "
+        f"-> {video.prompts_md.name}")
 
 
 def adopt_package(video, data):
@@ -938,7 +994,12 @@ def adopt_package(video, data):
                        "beat_from": min(a, z), "beat_to": max(a, z), "why": str(sh.get("why") or "").strip()})
     if problems:
         _stop(video.package.name, problems, "Fix them and run this again. " + BEATS_HELP.format(slug=video.slug))
-    fixed = fix_shorts(shorts, beats)
+    from .listfmt import is_list, item_shorts
+    if is_list(video) and not shorts:
+        fixed = item_shorts(video, s, beats)
+        shorts = fixed
+    else:
+        fixed = fix_shorts(shorts, beats)
     moved = [str(i) for i, (a, b) in enumerate(zip(shorts, fixed), 1)
              if (a["beat_from"], a["beat_to"]) != (b["beat_from"], b["beat_to"])]
     stale = bool(data.get("script_hash")) and data["script_hash"] != cur

@@ -453,6 +453,8 @@ def placeholder(scene, w, h):
     need = "CLIP NEEDED (KLING)" if scene["type"] == "motion" else "IMAGE NEEDED (MIDJOURNEY)"
     if scene.get("_need") == "image":
         need = "IMAGE NEEDED (MIDJOURNEY)"
+    if scene.get("_need") == "footage":
+        need = "FOOTAGE NEEDED"
     fn = font("body", 36 * u, 700)
     d.text((x, y), need, font=fn, fill=col("red"))
     y += text_h(fn) + 40 * u
@@ -462,7 +464,10 @@ def placeholder(scene, w, h):
         y += text_h(fv) * 1.15
     fp = font("mono", 24 * u)
     y += 24 * u
-    for line in wrap(scene.get("mj_prompt") or "", fp, w - 160 * u)[:3]:
+    hint = scene.get("mj_prompt") or ""
+    if scene.get("_need") == "footage":
+        hint = (f"grab: {scene['source']}" if scene.get("source") else f"stock search: {scene.get('search', '')}")
+    for line in wrap(hint, fp, w - 160 * u)[:3]:
         d.text((x, y), line, font=fp, fill=col("muted"))
         y += text_h(fp) * 1.3
     return img
@@ -492,6 +497,23 @@ def lower_third(text, w, h):
     d = ImageDraw.Draw(img)
     d.rectangle([x, y, x + 7 * u, y + text_h(f)], fill=col("gold") + (255,))
     d.text((x + 24 * u, y), text, font=f, fill=col("text") + (255,))
+    return img
+
+
+def credit_overlay(text, w, h):
+    """Small source credit in the top-right corner, like 'Video: U.S. Department of Justice'."""
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    u = (w / 1080) if h > w else (h / 1080)
+    f = font("body", 24 * u, 600)
+    text = text if len(text) <= 60 else text[:57] + "..."
+    tw, th = f.getlength(text), text_h(f)
+    pad = 12 * u
+    x = w - tw - (w * 0.035 if w > h else w * 0.05)
+    y = h * 0.045 if w > h else h * 0.12
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([x - pad, y - pad * 0.6, x + tw + pad, y + th + pad * 0.6], radius=int(6 * u),
+                        fill=(0, 0, 0, 140))
+    d.text((x, y), text, font=f, fill=col("text") + (225,))
     return img
 
 

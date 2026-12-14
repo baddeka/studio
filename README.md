@@ -11,7 +11,7 @@ Double-click `setup.cmd`. It sets up Python, ffmpeg and the fonts, then renders 
 1. Open `.env` in Notepad and paste your ElevenLabs API key (ElevenLabs: Profile, then API keys). Without it the pipeline uses a free robotic Windows voice, which is only good for checking timing.
 2. Optional: an Anthropic API key in `.env`. Without it the Claude steps run through the Claude app that is logged in on this computer.
 3. Pick a narrator: `.\vp voices` lists your ElevenLabs voices. Put the id in `config.yaml` under `voice: voice_id:`. Empty means George, a warm British narrator. How to direct the delivery (moods, pauses, stress) and try it cheaply is in VOICE.md.
-4. Put a few dark cinematic music tracks (YouTube Audio Library is free) in `library\music`. They are chained and ducked under the voice automatically.
+4. Music: `.\vp get-music` downloads 15 free songs into mood folders (calm, rise, tense, heavy, reflective). Each part of the video plays its mood, crossfading where it changes, ducked under the voice; the song credits go into the description. See MUSIC.md.
 5. When you find a Midjourney look you like, put its style reference code in `config.yaml` under `midjourney: sref:` so every image matches.
 
 All commands run from this folder in PowerShell, as `.\vp <command>` (in Command Prompt, just `vp <command>`).
@@ -42,6 +42,8 @@ Files written by hand, for example by Claude in the project chat, go in the same
 ```
 
 The board opens in the browser. For each scene: click Copy, paste into Midjourney, download the image you like and drop it on the scene, or copy the image in the browser and press Ctrl+V on the scene. Motion scenes also need a Kling clip: give Kling the same image and the Kling prompt, then drop the mp4. With the checkbox on, the board jumps to the next missing scene and copies its prompt for you.
+
+**Footage scenes** (real video) mostly fill themselves: `vp run` downloads a free stock clip for each one that has a stock search, once a free Pexels key is saved (`.\vp setkey pexels <key>`, see FOOTAGE.md). The rest are clips and screenshots you grab: they are listed in `footage_todo.md` and on the board under "Footage". Record a window with Win+Alt+R or take a screenshot with Win+Shift+S, then drop the file on its scene.
 
 If you prefer, save files with the scene id as the name (`S3-07.png`, `S3-07.mp4`) into `assets\inbox` and run `.\vp sort ftx`. Midjourney downloads keep the prompt in the file name, so most images are matched even without renaming.
 
@@ -78,10 +80,16 @@ File, Import, Timeline, then pick `edit\timeline.fcpxml`. Every scene is its own
 | `.\vp shotlist <slug> --part 4` | redo the scenes of one part only; other parts keep their images |
 | `.\vp beats <slug> [--json]` | the script's numbered beats, for writing a shot list or Shorts by hand (FORMAT.md) |
 | `.\vp voice <slug> [--engine sapi] [--file my.mp3]` | voice-over; `--file` times your own recording (exactly with an ElevenLabs key, closely from its pauses without one) |
+| `.\vp music <slug>` | which music mood plays where, and `edit\music_bed.flac` to listen to (MUSIC.md) |
+| `.\vp get-music` | download the free starter songs into the mood folders |
 | `.\vp paras <slug>` | the narration paragraphs, numbered, with their moods and the credits a full voice-over needs (free) |
 | `.\vp sample <slug> [1 12 40] [--model a,b] [--voice id,id] [--mood tense,grave] [--text "..."]` | voice just those paragraphs (or one line) to judge a voice, model or mood for a few hundred credits; files go to `audio\samples` |
 | `.\vp credits` | ElevenLabs credits left this month |
-| `.\vp board <slug>` / `.\vp sort <slug>` | add images and clips |
+| `.\vp board <slug>` / `.\vp sort <slug>` | add images, clips and footage |
+| `.\vp images <slug> [--only S3-07] [--force] [--model fal-ai/nano-banana]` | make the missing pictures with AI on fal.ai (about 1 cent each; LIST.md) |
+| `.\vp animate <slug> [--only S3-07] [--force]` | turn the pictures of motion scenes into 5-second AI clips on fal.ai (about 20 cents each) |
+| `.\vp footage <slug> [--only S3-07] [--force]` | download free video and photos (Wikimedia Commons, Pixabay, Pexels) for the footage scenes; writes footage_todo.md (FOOTAGE.md) |
+| `.\vp setkey fal <key>` | save a key in .env (fal, pixabay, pexels, elevenlabs, anthropic) |
 | `.\vp cut <slug> [--draft]` | render the cut |
 | `.\vp shorts <slug> [--only 1,3]` / `.\vp thumb <slug>` | Shorts and thumbnails |
 | `.\vp status <slug>` | what is done, what is missing, what is out of date |
@@ -102,8 +110,9 @@ If you edit `02_script.md` after the shot list or the voice exist, `status` mark
 
 - Claude (Opus 5.5): measured on the test video, see `.\vp cost`. On the Claude app engine it comes out of your plan.
 - ElevenLabs: about 21,000 characters for a 3,500-word script. Each paragraph is cached, so re-runs only pay for changed paragraphs.
-- Midjourney: about 100-130 images per video by default (`max_images` in `config.yaml`).
-- Kling: about 20 clips per video (`max_motion`).
+- fal.ai pictures: about 1 cent each with Z Image Turbo, so $1.50-2.50 for 150-250 pictures (`fal:` in `config.yaml`).
+- fal.ai clips: about 20 cents per 5-second clip, 6 per video by default, so about $1.20.
+- Wikimedia Commons and Pixabay footage: free (with credit).
 
 ## Settings
 

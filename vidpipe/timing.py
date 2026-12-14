@@ -42,6 +42,10 @@ def compute(video):
         warn(f"{len(short)} scenes are shorter than 0.6 s: {', '.join(short[:8])}")
     chapters = []
     titles = {p["n"]: p["title"] for p in shot["parts"]}
+    from .listfmt import chapter_title, is_list, label
+    if is_list(video):
+        lab = label(video)
+        titles = {n: chapter_title(t, lab) for n, t in titles.items()}
     for s in out:
         if not chapters or chapters[-1]["part"] != s["part"]:
             chapters.append({"part": s["part"], "title": titles.get(s["part"], f"Part {s['part']}"), "start": s["start"]})
