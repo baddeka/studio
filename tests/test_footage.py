@@ -70,6 +70,8 @@ class FakeStock:
 
     def get(self, url, params=None, headers=None, timeout=None, stream=False):
         self.calls.append((url, dict(params or {}), dict(headers or {})))
+        if url == footage.COMMONS_API:
+            return Resp({"query": {"pages": []}})
         if url == footage.PEXELS_URL:
             if any(params["query"].startswith(e) for e in self.empty):
                 return Resp({"videos": []})
@@ -109,6 +111,9 @@ class FootageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.saved = (config.VIDEOS, content.complete, content.check_links, config.ROOT, footage.env)
+        self.saved_settings = footage.settings
+        base = footage.settings
+        footage.settings = lambda: dict(base(), providers=["commons", "pexels", "pixabay"])
         config.VIDEOS = Path(self.tmp.name)
         content.complete = lambda *a, **k: (_ for _ in ()).throw(AssertionError("sent to Claude"))
         content.check_links = lambda sources, seen=(): [s.update(status="ok") for s in sources]
@@ -120,6 +125,7 @@ class FootageTests(unittest.TestCase):
 
     def tearDown(self):
         config.VIDEOS, content.complete, content.check_links, config.ROOT, footage.env = self.saved
+        footage.settings = self.saved_settings
         self.tmp.cleanup()
 
     def scenes(self, **extra):
@@ -213,7 +219,7 @@ class FootageTests(unittest.TestCase):
         self.adopt()
         footage.env = lambda name: None
         res, log = quiet(lambda: footage.report(self.v, footage.fetch(self.v, session=FakeStock(self.clip))))
-        self.assertIn("no key is set", log)
+        self.assertIn("no stock key is set", log)
         self.assertFalse(any(self.v.assets("clips").iterdir()))
 
     def test_direct_source_url_is_downloaded(self):

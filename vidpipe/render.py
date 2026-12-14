@@ -12,7 +12,7 @@ from PIL import Image
 from .config import ROOT, cfg, ffmpeg_bin
 from .util import run, say, sha, write_text
 
-RENDER_VERSION = 6
+RENDER_VERSION = 7
 MOVES = {
     "push_in": ((1.0, 0.5, 0.5), (1.12, 0.5, 0.46)),
     "pull_out": ((1.12, 0.5, 0.46), (1.0, 0.5, 0.5)),
@@ -113,18 +113,36 @@ def render_segment(job):
         cmd += ["-loop", "1", "-framerate", str(fps), "-t", f"{dur + 0.5:.3f}", "-i", job["src"]]
         base = f"scale={w}:{h},setsar=1"
     post = _post(job, dur)
+    layers = list(job.get("layers") or [])
     if job.get("overlay"):
-        cmd += ["-loop", "1", "-framerate", str(fps), "-t", f"{dur + 0.5:.3f}", "-i", job["overlay"]]
-        oi, oo = job.get("ov_in", 0.4), job.get("ov_out", dur - 0.4)
-        graph = (f"[0:v]{base}[b];[1:v]format=rgba,fade=t=in:st={oi:.3f}:d=0.4:alpha=1,"
-                 f"fade=t=out:st={max(oi + 0.5, oo - 0.4):.3f}:d=0.4:alpha=1[o];[b][o]overlay=0:0:shortest=1"
-                 + ("," + ",".join(post) if post else "") + ",format=yuv420p[v]")
-        cmd += ["-filter_complex", graph, "-map", "[v]"]
+        layers.insert(0, {"src": job["overlay"], "in": job.get("ov_in", 0.4), "out": job.get("ov_out", dur - 0.4),
+                          "fade": 0.4})
+    ass = []
+    if job.get("ass"):
+        ass = [f"ass={Path(job['ass']).name}:fontsdir={job.get('fontsdir', '')}" if job.get("fontsdir")
+               else f"ass={Path(job['ass']).name}"]
+    if layers or ass:
+        graph = [f"[0:v]{base}[b0]"]
+        for i, ly in enumerate(layers, 1):
+            cmd += ["-loop", "1", "-framerate", str(fps), "-t", f"{dur + 0.5:.3f}", "-i", ly["src"]]
+            oi, oo, fd = float(ly.get("in", 0)), float(ly.get("out", dur)), float(ly.get("fade", 0.4))
+            chain = "format=rgba"
+            if fd > 0 and oi > 0.01:
+                chain += f",fade=t=in:st={oi:.3f}:d={fd:.3f}:alpha=1"
+            if fd > 0 and oo < dur - 0.05:
+                chain += f",fade=t=out:st={max(oi + fd + 0.1, oo - fd):.3f}:d={fd:.3f}:alpha=1"
+            graph.append(f"[{i}:v]{chain}[o{i}]")
+            en = "" if (oi <= 0.01 and oo >= dur - 0.05) else f":enable='between(t,{oi:.3f},{oo + 0.05:.3f})'"
+            graph.append(f"[b{i - 1}][o{i}]overlay=0:0:shortest=1{en}[b{i}]")
+        tail = ",".join(post + ass + ["format=yuv420p"])
+        graph.append(f"[b{len(layers)}]{tail}[v]")
+        cmd += ["-filter_complex", ";".join(graph), "-map", "[v]"]
     else:
         cmd += ["-vf", ",".join([base] + post + ["format=yuv420p"])]
-    cmd += _encode_args(job) + [str(tmp)]
+    cmd += _encode_args(job) + [str(tmp.resolve())]
+    cwd = str(Path(job["ass"]).parent) if job.get("ass") else None
     if kind in ("still", "card"):
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
         if kind == "still":
             frames = still_frames(job["src"], w, h, n, job.get("camera", "push_in"))
         else:
@@ -140,7 +158,7 @@ def render_segment(job):
         if proc.wait() != 0:
             raise RuntimeError(f"segment {out.name} failed: {err[-1500:]}")
     else:
-        run(cmd)
+        run(cmd, cwd=cwd)
     tmp.replace(out)
     return str(out)
 

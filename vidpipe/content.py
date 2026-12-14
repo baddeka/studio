@@ -698,7 +698,8 @@ def describe(data, timing, sources, songs=None, footage=None):
         parts.append("\n".join(["Music"] + list(songs)))
     if footage:
         parts.append("\n".join(["Footage"] + list(footage)))
-    disclaimer = ("This video is for education and entertainment, not financial or legal advice. "
+    disclaimer = (str(data.get("disclaimer") or "").strip() or str(cfg().get("channel", {}).get("disclaimer") or "").strip()
+                  or "This video is for education and entertainment, not financial or legal advice. "
                   "People who have not been convicted are presumed innocent; allegations are described as such.")
     tags = " ".join(h if h.startswith("#") else f"#{h}" for h in data.get("hashtags", []))
     tail = [disclaimer, tags]
@@ -815,6 +816,11 @@ def adopt_shotlist(video, data):
         if len(given) != len(beats):
             _stop(video.shotlist.name, [f"it has {len(given)} beats, but {video.script.name} splits into {len(beats)}"],
                   hint)
+    from .listfmt import check_script, is_list
+    if is_list(video):
+        bad = check_script(s.parts)
+        if bad:
+            _stop(video.script.name, bad, "Fix the headings (## Intro: ..., ## Item 1: ..., ## Outro: ...) and run this again.")
     raw = data.get("scenes")
     if not isinstance(raw, list) or not raw:
         _stop(video.shotlist.name, ["it has no scenes"], hint)
@@ -859,6 +865,11 @@ def adopt_shotlist(video, data):
             cam = CAMERAS[len(scenes) % 4] if t in ("still", "reuse", "footage") else "push_in"
         item = {"id": sid, "part": part, "beats": bl, "type": t, "visual": str(sc.get("visual") or "").strip(),
                 "camera": cam, "onscreen": str(sc.get("onscreen") or "").strip()}
+        pop = " ".join(str(sc.get("pop") or "").split())
+        if pop:
+            if len(pop) > 24:
+                notes.append(f"{sid}: pop text \"{pop}\" is long; 1-3 short words read best")
+            item["pop"] = pop
         if t in ("still", "motion"):
             core = str(sc.get("mj_prompt") or "").strip().rstrip(".")
             full = str(sc.get("mj_full") or "").strip()
@@ -871,13 +882,15 @@ def adopt_shotlist(video, data):
             if not item["kling_prompt"]:
                 problems.append(f"{sid}: a motion scene needs a kling_prompt")
         if t == "footage":
-            for k in ("search", "source", "source_url", "source_at", "credit"):
+            for k in ("search", "source", "source_url", "source_at", "credit", "commons"):
                 val = str(sc.get(k) or "").strip()
                 if val:
                     item[k] = val
-            if not any(item.get(k) for k in ("search", "source", "source_url")):
-                problems.append(f"{sid}: a footage scene needs a search (stock video words), a source (what to grab) "
-                                "or a source_url")
+            if not any(item.get(k) for k in ("search", "source", "source_url", "commons")):
+                problems.append(f"{sid}: a footage scene needs a search (stock video words), a source (what to grab), "
+                                "a source_url or a commons file name")
+            if item.get("commons") and not item["commons"].lower().startswith("file:"):
+                item["commons"] = "File:" + item["commons"]
             if item.get("source_url") and not re.match(r"https?://", item["source_url"]):
                 problems.append(f"{sid}: source_url must start with http:// or https://")
             try:
@@ -981,7 +994,12 @@ def adopt_package(video, data):
                        "beat_from": min(a, z), "beat_to": max(a, z), "why": str(sh.get("why") or "").strip()})
     if problems:
         _stop(video.package.name, problems, "Fix them and run this again. " + BEATS_HELP.format(slug=video.slug))
-    fixed = fix_shorts(shorts, beats)
+    from .listfmt import is_list, item_shorts
+    if is_list(video) and not shorts:
+        fixed = item_shorts(video, s, beats)
+        shorts = fixed
+    else:
+        fixed = fix_shorts(shorts, beats)
     moved = [str(i) for i, (a, b) in enumerate(zip(shorts, fixed), 1)
              if (a["beat_from"], a["beat_to"]) != (b["beat_from"], b["beat_to"])]
     stale = bool(data.get("script_hash")) and data["script_hash"] != cur

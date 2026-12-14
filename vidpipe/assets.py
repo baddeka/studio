@@ -8,7 +8,7 @@ from .util import read_json, say, warn
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
 CLIP_EXT = (".mp4", ".mov", ".webm", ".mkv")
-ID_RE = re.compile(r"s(\d)[-_ ]?(\d{2})(?!\d)", re.I)
+ID_RE = re.compile(r"s(\d{1,2})[-_ ](\d{2})(?!\d)|s(\d)(\d{2})(?!\d)", re.I)
 
 
 def norm(text):
@@ -44,7 +44,7 @@ def sort_inbox(video, by_order=False, quiet=False):
         if not kind:
             continue
         m = ID_RE.search(f.stem)
-        sid = f"S{m.group(1)}-{m.group(2)}" if m else None
+        sid = f"S{int(m.group(1) or m.group(3))}-{m.group(2) or m.group(4)}" if m else None
         if sid and sid.upper() in ids:
             matched.append((f, sid, kind, 100))
         else:

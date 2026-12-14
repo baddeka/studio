@@ -93,6 +93,8 @@ A hand-written shot list:
 - `card.kind`: `stat`, `quote`, `date`, `title`, `text`, `document`, `list`, `compare`. `card.tone`: `neutral`, `loss`, `gain`, `alert`. The rules for each kind are in `vidpipe\prompts\shotlist.md`. For example, `compare` needs exactly 2 items, each written as "Label: value".
 - `reuse_of`: the id of an earlier still or motion scene.
 - `visual` (one line for the editor) and `onscreen` (a lower-third, under 40 characters) are optional.
+- `pop` (optional, list videos): 1-3 words shown big in yellow. `commons` (footage): one Wikimedia Commons file, `"File:Name.jpg"`.
+- List videos (`format: list` in video.yaml) use `## Intro:`, `## Item N:` and `## Outro:` headings instead of 7 parts: see LIST.md.
 - Midjourney prompts never contain real names, logos or readable text. Real people are stylized, faceless figures. Real people can appear in footage scenes, in public-domain video (US government hearings and press conferences) or briefly in clips you talk over.
 
 ## 05_package.json

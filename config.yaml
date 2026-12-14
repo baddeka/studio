@@ -3,6 +3,8 @@
 
 channel:
   name: Paper Empire
+  # last line of every video description (a video can set its own: "disclaimer" in 05_package.json)
+  disclaimer: "General information only. Follow local emergency guidance and the instructions for your own appliances."
 
 llm:
   # auto = use ANTHROPIC_API_KEY from .env if it is set, otherwise the Claude app logged in on this computer
@@ -22,14 +24,37 @@ script:
   wpm: 150
 
 shotlist:
-  max_images: 130                 # new Midjourney images per video (the rest are cards and reused shots)
-  max_motion: 20                  # Kling clips per video
+  max_images: 250                 # new pictures per video (fal.ai pictures cost about 1 cent each)
+  max_motion: 6                   # AI clips per video (fal.ai, about 20 cents each)
 
 footage:
   # Real video for "footage" scenes. vp footage downloads free stock clips; keys: vp setkey pexels <key>
-  providers: [pexels, pixabay]    # tried in this order; a site without a key is skipped
+  providers: [commons, pixabay, pexels]   # tried in this order; commons = Wikimedia Commons (no key); a site without a key is skipped
+  commons_photos: true            # nothing found anywhere: use a Commons photo (with a camera move) instead
   min_seconds: 6                  # prefer clips at least this long
   max_slow: 1.5                   # a clip shorter than its scene plays up to this much slower, then holds
+
+fal:
+  # AI pictures and clips on fal.ai (key: vp setkey fal <key>). vp images / vp animate, and vp run does both.
+  model: fal-ai/z-image/turbo     # about 1 cent per picture; fal-ai/nano-banana is more realistic (4 cents)
+  style: "photorealistic documentary photograph, rural American farmhouse life of the 1930s to 1950s, warm natural window light, muted earthy colors, worn wood and cast iron, 35mm film, fine grain, shallow depth of field, no text, no logos, no watermark"
+  max_usd: 6.0                    # vp images asks before spending more than this in one go
+  video_model: minimax/h3-max-turbo/image-to-video
+  video_resolution: 768P
+  video_seconds: 5
+  video_price_per_second: 0.04    # 768P: 5 s = 20 cents
+  max_clips: 6
+  video_max_usd: 2.0
+  auto: true                      # vp run makes the missing pictures and clips when a fal key is set
+
+list:
+  # List videos (video.yaml: format: list). See LIST.md.
+  label: SECRET                   # "SECRET 3 OF 13"; a video can set list_label in video.yaml
+  yellow: "#FFD21F"
+  card_seconds: 3.2               # how long the item card stays at the start of each item
+  rail: true                      # the 1..N numbers on the left
+  subtitles: true                 # burned-in subtitles in list videos
+  logo: ""                        # e.g. branding/logo.png, shown small in the bottom-left corner
 
 midjourney:
   # added to the end of every image prompt so the whole channel looks like one film

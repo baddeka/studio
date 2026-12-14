@@ -13,11 +13,13 @@ PEXELS_URL = "https://api.pexels.com/v1/videos/search"
 PIXABAY_URL = "https://pixabay.com/api/videos/"
 DIRECT_EXT = (".mp4", ".mov", ".webm", ".m4v")
 KEYS = {"pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY"}
+NO_KEY = ("commons",)  # open APIs
 
 
 def settings():
     f = cfg().get("footage", {})
-    return {"providers": f.get("providers", ["pexels", "pixabay"]), "min_seconds": float(f.get("min_seconds", 6)),
+    return {"providers": f.get("providers", ["commons", "pixabay", "pexels"]), "min_seconds": float(f.get("min_seconds", 6)),
+            "commons_photos": bool(f.get("commons_photos", True)),
             "max_width": int(f.get("max_width", 2560)), "min_width": int(f.get("min_width", 1280)),
             "per_query": int(f.get("per_query", 40))}
 
@@ -82,7 +84,114 @@ def pixabay_candidates(query, key, s, session=requests):
     return out
 
 
-SEARCHERS = {"pexels": pexels_candidates, "pixabay": pixabay_candidates}
+COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+COMMONS_UA = {"User-Agent": "vidpipe/1.0 (video editing script; python-requests)"}
+OK_LICENSE = re.compile(r"^(cc[ -]?by(-sa)?([ -]\d(\.\d)?)?|cc0|public domain|pd\b|pdm|no restrictions|attribution)", re.I)
+
+
+def _plain(html):
+    text = re.sub(r"<[^>]+>", " ", html or "")
+    text = re.sub(r"&nbsp;|&#160;", " ", text)
+    text = re.sub(r"&amp;", "&", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def commons_license(meta):
+    """(license name, ok to use in a monetized video with credit)."""
+    lic = _plain((meta.get("LicenseShortName") or {}).get("value", ""))
+    usage = _plain((meta.get("UsageTerms") or {}).get("value", ""))
+    name = lic or usage
+    bad = re.search(r"\b(nc|nd|non-?commercial|no derivatives|fair use|all rights reserved)\b", f"{lic} {usage}", re.I)
+    return name, bool(name) and not bad and bool(OK_LICENSE.match(name.strip()))
+
+
+def commons_credit(author, lic):
+    author = (author or "").strip()
+    if len(author) > 40:
+        author = author[:38].rstrip() + "..."
+    lic = lic.replace("Public domain", "public domain")
+    return f"{author} · {lic}" if author else f"Wikimedia Commons · {lic}"
+
+
+def _commons_pages(params, session):
+    base = {"action": "query", "format": "json", "formatversion": "2", "prop": "videoinfo",
+            "viprop": "url|size|mime|extmetadata|derivatives", "viurlwidth": "1920"}
+    r = session.get(COMMONS_API, params=dict(base, **params), headers=COMMONS_UA, timeout=30)
+    r.raise_for_status()
+    return (r.json().get("query") or {}).get("pages") or []
+
+
+def _commons_candidate(page, s, want):
+    info = (page.get("videoinfo") or [None])[0]
+    if not info:
+        return None
+    meta = info.get("extmetadata") or {}
+    lic, ok = commons_license(meta)
+    if not ok:
+        return None
+    mime = info.get("mime", "")
+    w, h = int(info.get("width") or 0), int(info.get("height") or 0)
+    title = page.get("title", "")
+    author = _plain((meta.get("Artist") or {}).get("value", ""))
+    words = " ".join([re.sub(r"^File:|\.[a-z0-9]+$", "", title, flags=re.I),
+                      _plain((meta.get("ImageDescription") or {}).get("value", ""))[:300],
+                      _plain((meta.get("Categories") or {}).get("value", "")).replace("|", " ")])
+    base = {"provider": "commons", "id": title, "page": info.get("descriptionurl", ""), "author": author,
+            "author_url": "", "words": words, "license": lic, "credit": commons_credit(author, lic)}
+    if mime.startswith("video/") and want == "video":
+        ders = [d for d in info.get("derivatives") or [] if "webm" in (d.get("type") or "") or
+                (d.get("src") or "").endswith((".webm", ".mp4"))]
+        ders = [d for d in ders if s["min_width"] * 0.55 <= int(d.get("width") or 0) <= 1920]
+        if ders:
+            best = max(ders, key=lambda d: int(d.get("width") or 0))
+            link, bw, bh = best["src"], best.get("width"), best.get("height")
+        elif w and s["min_width"] * 0.55 <= w <= 2560 and (info.get("url") or "").endswith((".webm", ".mp4", ".ogv")):
+            link, bw, bh = info["url"], w, h
+        else:
+            return None
+        if bw and bh and int(bw) < int(bh):
+            return None
+        return dict(base, kind="video", duration=float(info.get("duration") or 0), width=bw, height=bh, link=link)
+    if mime.startswith("image/") and want == "image":
+        if w < s["min_width"] or w < h * 1.05 or mime in ("image/svg+xml", "image/gif"):
+            return None
+        return dict(base, kind="image", duration=999.0, width=w, height=h,
+                    link=info.get("thumburl") or info.get("url"))
+    return None
+
+
+def commons_candidates(query, key, s, session=requests, want="video"):
+    """Wikimedia Commons files under a license that allows monetized use with credit (CC BY, CC BY-SA, CC0, PD)."""
+    kind = "video" if want == "video" else "bitmap"
+    pages = _commons_pages({"generator": "search", "gsrsearch": f"{query} filetype:{kind}", "gsrnamespace": "6",
+                            "gsrlimit": str(min(40, s["per_query"]))}, session)
+    pages.sort(key=lambda p: p.get("index", 0))
+    out = [c for c in (_commons_candidate(p, s, want) for p in pages) if c]
+    return out
+
+
+def commons_photos(query, key, s, session=requests):
+    return commons_candidates(query, key, s, session, want="image")
+
+
+def commons_file(title, s, session=requests):
+    """One named Commons file ("File:Old farm kitchen.jpg"), video or picture."""
+    pages = _commons_pages({"titles": title}, session)
+    for p in pages:
+        for want in ("video", "image"):
+            c = _commons_candidate(p, dict(s, min_width=0), want)
+            if c:
+                return c
+        if p.get("missing"):
+            raise ValueError(f"{title} is not on Wikimedia Commons")
+        info = (p.get("videoinfo") or [{}])[0]
+        lic, ok = commons_license(info.get("extmetadata") or {})
+        if not ok:
+            raise ValueError(f"{title}: its license ({lic or 'unknown'}) does not allow use in a monetized video")
+    raise ValueError(f"{title}: no usable file")
+
+
+SEARCHERS = {"pexels": pexels_candidates, "pixabay": pixabay_candidates, "commons": commons_candidates}
 
 
 # Words that say little about what is in the picture; a clip is not chosen because it matches only these.
@@ -130,7 +239,7 @@ def pick(cands, used, need, query=""):
 
 def download(url, dest, session=requests):
     tmp = Path(dest).with_suffix(".part")
-    with session.get(url, stream=True, timeout=120, headers={"User-Agent": "vidpipe/1.0"}) as r:
+    with session.get(url, stream=True, timeout=120, headers=COMMONS_UA) as r:
         r.raise_for_status()
         with open(tmp, "wb") as fh:
             for chunk in r.iter_content(1 << 20):
@@ -151,7 +260,7 @@ def fetch(video, only=None, force=False, session=requests, dry=False):
         raise SystemExit("No shot list yet.")
     s = settings()
     keys = {p: env(KEYS[p]) for p in s["providers"] if p in KEYS}
-    active = [p for p in s["providers"] if keys.get(p)]
+    active = [p for p in s["providers"] if keys.get(p) or p in NO_KEY]
     timing = {x["id"]: x for x in read_json(video.timing, {}).get("scenes", [])}
     ledger = load_ledger(video)
     used = {f"{e['provider']}:{e['id']}" for e in ledger["scenes"].values() if e.get("provider") in SEARCHERS}
@@ -178,6 +287,19 @@ def fetch(video, only=None, force=False, session=requests, dry=False):
             except Exception as e:  # noqa: BLE001 - report and go on with the next scene
                 failed.append((sid, f"download failed: {e}"))
             continue
+        if sc.get("commons"):
+            try:
+                choice = commons_file(sc["commons"], s, session)
+            except Exception as e:  # noqa: BLE001
+                failed.append((sid, f"commons: {e}"))
+                continue
+            choice["query"] = sc["commons"]
+            if dry:
+                got.append((sid, choice))
+                continue
+            if _save_choice(video, sid, choice, ledger, failed, force, session):
+                got.append((sid, choice))
+            continue
         query = (sc.get("search") or "").strip()
         if not query:
             continue
@@ -201,30 +323,56 @@ def fetch(video, only=None, force=False, session=requests, dry=False):
                     break
             if choice:
                 break
+        if not choice and "commons" in active and s["commons_photos"]:
+            for q in [query] + _fallbacks(query):
+                try:
+                    choice = pick(commons_photos(q, None, s, session), used, 0, q)
+                except Exception as e:  # noqa: BLE001
+                    err = err or f"commons: {e}"
+                    break
+                if choice:
+                    choice["query"] = q
+                    break
         if not choice:
-            failed.append((sid, err or f"nothing found for \"{query}\""))
+            if not any(p in active for p in KEYS):
+                failed.append((sid, "no stock key"))
+            else:
+                failed.append((sid, err or f"nothing found for \"{query}\""))
             continue
         if dry:
             got.append((sid, choice))
             used.add(f"{choice['provider']}:{choice['id']}")
             continue
-        dest = video.assets("clips") / f"{sid}.mp4"
-        if force:
-            for old in video.assets("clips").glob(f"{sid}.*"):
-                old.replace(video.assets("_old") / f"{old.stem}.{time.strftime('%Y%m%d-%H%M%S')}{old.suffix}")
-        try:
-            download(choice["link"], dest, session)
-        except Exception as e:  # noqa: BLE001
-            failed.append((sid, f"download failed: {e}"))
-            continue
-        used.add(f"{choice['provider']}:{choice['id']}")
-        ledger["scenes"][sid] = {k: choice[k] for k in ("provider", "id", "page", "author", "author_url", "duration", "query")}
-        ledger["scenes"][sid]["when"] = time.strftime("%Y-%m-%d")
-        got.append((sid, choice))
+        if _save_choice(video, sid, choice, ledger, failed, force, session):
+            used.add(f"{choice['provider']}:{choice['id']}")
+            got.append((sid, choice))
     if not dry:
         write_json(ledger_path(video), ledger)
         write_todo(video)
     return {"got": got, "failed": failed, "skipped": skipped, "direct": direct, "active": active}
+
+
+def _save_choice(video, sid, choice, ledger, failed, force, session):
+    if choice.get("kind") == "image":
+        ext = urlpath_ext(choice["link"]) if urlpath_ext(choice["link"]) in (".jpg", ".jpeg", ".png", ".webp") else ".jpg"
+        dest = video.assets("images") / f"{sid}{ext}"
+    else:
+        ext = urlpath_ext(choice["link"]) if urlpath_ext(choice["link"]) in DIRECT_EXT + (".ogv",) else ".mp4"
+        dest = video.assets("clips") / f"{sid}{ext}"
+    if force:
+        for folder in (video.assets("clips"), video.assets("images")):
+            for old in folder.glob(f"{sid}.*"):
+                old.replace(video.assets("_old") / f"{old.stem}.{time.strftime('%Y%m%d-%H%M%S')}{old.suffix}")
+    try:
+        download(choice["link"], dest, session)
+    except Exception as e:  # noqa: BLE001
+        failed.append((sid, f"download failed: {e}"))
+        return False
+    entry = {k: choice.get(k, "") for k in ("provider", "id", "page", "author", "author_url", "duration", "query",
+                                            "license", "credit", "kind")}
+    entry["when"] = time.strftime("%Y-%m-%d")
+    ledger["scenes"][sid] = entry
+    return True
 
 
 def urlpath_ext(url):
@@ -253,6 +401,15 @@ def credits(video, used_ids=None):
         lines.append("Stock footage from Pexels by " + ", ".join(by["pexels"]))
     if by.get("pixabay"):
         lines.append("Stock footage from Pixabay by " + ", ".join(by["pixabay"]))
+    commons = [e for sid, e in sorted(ledger["scenes"].items()) if e.get("provider") == "commons"
+               and (used_ids is None or sid.upper() in used_ids)]
+    seen = set()
+    for e in commons:
+        if e["id"] in seen:
+            continue
+        seen.add(e["id"])
+        name = re.sub(r"^File:", "", e["id"])
+        lines.append(f"\"{name}\" by {e.get('author') or 'unknown'}, {e.get('license', '')}, Wikimedia Commons: {e.get('page', '')}")
     return lines
 
 
@@ -262,6 +419,9 @@ def scene_credits(video):
     out = []
     for sc in shot.get("scenes", []):
         c = (sc.get("credit") or "").strip() if sc.get("type") == "footage" else ""
+        if not c and sc.get("type") == "footage":
+            e = load_ledger(video)["scenes"].get(sc["id"]) or {}
+            c = "" if e.get("provider") == "commons" else e.get("credit", "")
         if c and c not in out:
             out.append(c)
     return out
@@ -313,8 +473,8 @@ def report(video, res):
             warn(f"  {sid}: {why}")
     nokey = [sid for sid, why in res["failed"] if why == "no stock key"]
     if nokey:
-        warn(f"{len(nokey)} scenes want stock video but no key is set. Get a free key at pexels.com/api and run: "
-             f"vp setkey pexels <key>")
+        warn(f"{len(nokey)} scenes found nothing on Wikimedia Commons and no stock key is set. Get a free key at "
+             f"pixabay.com/api/docs and run: vp setkey pixabay <key>")
     left = write_todo(video)
     say(f"footage: {len(res['got']) + len(res['direct'])} downloaded, {len(res['skipped'])} already had a file, "
         f"{left} still to get -> footage_todo.md")

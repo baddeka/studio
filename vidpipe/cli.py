@@ -180,11 +180,25 @@ def cmd_footage(a):
     report(v, res)
 
 
+def cmd_images(a):
+    from .fal import make_images
+    only = [x.strip() for x in a.only.split(",")] if a.only else None
+    made, failed = make_images(Video(a.slug), only=only, force=a.force, model=a.model, yes=a.yes)
+    return 1 if failed and not made else 0
+
+
+def cmd_animate(a):
+    from .fal import animate
+    only = [x.strip() for x in a.only.split(",")] if a.only else None
+    made, failed = animate(Video(a.slug), only=only, force=a.force, model=a.model, yes=a.yes)
+    return 1 if failed and not made else 0
+
+
 def cmd_setkey(a):
     """Add or replace one key in .env without touching the other lines."""
     from .config import ROOT
     names = {"pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY",
-             "anthropic": "ANTHROPIC_API_KEY"}
+             "anthropic": "ANTHROPIC_API_KEY", "fal": "FAL_KEY"}
     name = names.get(a.service.lower())
     if not name:
         raise SystemExit(f"service must be one of {', '.join(names)}")
@@ -242,6 +256,11 @@ def cmd_run(a):
             say(f"voice: already done ({words['engine']})")
     if last >= 6:
         from .cut import build_cut
+        if env("FAL_KEY") and cfg().get("fal", {}).get("auto", True):
+            from .fal import animate, image_todo, make_images
+            if image_todo(v):
+                make_images(v)
+            animate(v)
         if missing_footage(v):
             from .footage import fetch, report
             say("footage: downloading stock clips for the footage scenes")
@@ -364,7 +383,8 @@ def cmd_doctor(a):
         f"API key {'set' if env('ANTHROPIC_API_KEY') else 'not set'}, CLI {find_cli() or 'not found'}")
     say(f"  ElevenLabs key: {'set' if env('ELEVENLABS_API_KEY') else 'not set (free Windows voice will be used)'}")
     say(f"  stock video keys: Pexels {'set' if env('PEXELS_API_KEY') else 'not set'}, "
-        f"Pixabay {'set' if env('PIXABAY_API_KEY') else 'not set'} (vp setkey pexels <key>)")
+        f"Pixabay {'set' if env('PIXABAY_API_KEY') else 'not set'} (vp setkey pixabay <key>); Wikimedia Commons needs no key")
+    say(f"  fal.ai key (AI pictures and clips): {'set' if env('FAL_KEY') else 'not set (vp setkey fal <key>)'}")
     from .music import folder_status
     say("  music: " + ", ".join(f"{name} {n}" for name, n in folder_status()))
     say("All tools found. Run 'vp selftest' to render a test video." if ok else "Some tools are missing; see above.")
@@ -421,11 +441,21 @@ def build_parser():
     sp = add("board", cmd_board, "open the scene board to add images and clips")
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--no-browser", action="store_true")
-    sp = add("footage", cmd_footage, "download free stock video (Pexels, Pixabay) for the footage scenes")
+    sp = add("footage", cmd_footage, "download free video and photos (Wikimedia Commons, Pixabay, Pexels) for the footage scenes")
     sp.add_argument("--only", help="comma-separated scene ids, e.g. S1-03,S2-07")
     sp.add_argument("--force", action="store_true", help="replace clips that are already there")
+    sp = add("images", cmd_images, "make the missing pictures with AI on fal.ai (about 1 cent each)")
+    sp.add_argument("--only", help="comma-separated scene ids, e.g. S1-03,S2-07")
+    sp.add_argument("--force", action="store_true", help="make new pictures even where there is one")
+    sp.add_argument("--model", help="fal model, e.g. fal-ai/nano-banana (more realistic, 4 cents)")
+    sp.add_argument("--yes", action="store_true", help="do not ask before spending more than the limit")
+    sp = add("animate", cmd_animate, "turn the pictures of motion scenes into 5-second AI clips on fal.ai")
+    sp.add_argument("--only", help="comma-separated scene ids")
+    sp.add_argument("--force", action="store_true")
+    sp.add_argument("--model", help="fal image-to-video model")
+    sp.add_argument("--yes", action="store_true")
     sp = add("setkey", cmd_setkey, "save a key in .env: vp setkey pexels <key>", slug=False)
-    sp.add_argument("service", help="pexels, pixabay, elevenlabs or anthropic")
+    sp.add_argument("service", help="fal, pixabay, pexels, elevenlabs or anthropic")
     sp.add_argument("key")
     add("sort", cmd_sort, "move files from assets/inbox to their scenes").add_argument("--by-order", action="store_true")
     sp = add("cut", cmd_cut, "render the rough cut, captions and DaVinci timeline")
